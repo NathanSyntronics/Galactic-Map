@@ -2,6 +2,22 @@
 
 Every round of changes that goes live raises the version by 0.01 (README, *Versions*).
 
+## 1.27 (2026-12-03)
+
+* A faction's region is no longer a sphere of at most 500 ly around its home: it grows ball by
+  ball (104 ly each with the default jump range) wherever the faction's search reaches its edge,
+  with no limit in distance, so it follows the faction's arms. Only the links around a new ball are
+  computed (the rest of the network stays as it is), and the simulation goes on where it was
+  instead of searching again from all its systems. A region holds at most 900,000 places, as many
+  as 500 ly around the Sun, in about as much memory as before. The Solar Empire alone now settles
+  stars up to 674 ly from the Sun (2,622 colonies beyond 500 ly) and ends in 2161 with 49,677
+  colonies, when nothing is left within reach in its region.
+* While a region grows, the panel says how far from home it then reaches; a region with its most
+  places says so (*its region has its largest size*).
+* A faction's new name or colour only draws it again. Its other parameters (and the jump costs)
+  start its region anew, as the region follows the history: the same parameters always give the
+  same history.
+
 ## 1.26 (2026-11-16)
 
 * A faction's region grows again as soon as its search for the next route reaches the edge, not

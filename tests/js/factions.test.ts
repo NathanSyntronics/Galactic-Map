@@ -1,13 +1,15 @@
 import { describe, expect, it } from 'vitest';
+import { FactionRegion, ballRadius, type Ball } from '../../src/factions/region';
 import { COLONY, FactionSim, FactionsSim, SOLAR_EMPIRE, STATION, colonyIncome, type FactionDef, type FactionGraph } from '../../src/factions/sim';
+import { LinkKind, closePairs, computeJumpLinks, type JumpParams } from '../../src/network/jumps';
+import { buildPlaces, computeNetwork, jumpMargin, type CapacityRule, type PlaceSource } from '../../src/network/places';
+import { source, type Star } from './fixtures/stars';
 
 /**
  * A grid of w x w places (keys: their numbers), links to the right and down with varied lengths,
- * every seventh place to settle; `part(cx, cy, r)` is its part within r of (cx, cy) as its own
- * graph, whose places farther than r - 1 are outer (their links may lack a neighbour), with the
- * part's place of each grid key.
+ * every seventh place to settle.
  */
-function grid(w: number) {
+function grid(w: number): FactionGraph {
   const a: number[] = [];
   const b: number[] = [];
   const len: number[] = [];
@@ -18,37 +20,52 @@ function grid(w: number) {
   }
   const target = new Uint8Array(w * w);
   for (let p = 3; p < w * w; p += 7) target[p] = 1;
-  const full: FactionGraph = { count: w * w, keys: Array.from({ length: w * w }, (_, k) => k), links: { count: a.length, a, b, length: len }, target };
-  const part = (cx: number, cy: number, r: number): FactionGraph => {
-    const index = new Map<number, number>();
-    const keys: number[] = [];
-    const outer: number[] = [];
+  return { count: w * w, keys: Array.from({ length: w * w }, (_, k) => k), links: { count: a.length, a, b, length: len }, target };
+}
+
+/**
+ * A region of the grid grown disc by disc, as a faction's region grows ball by ball: places are
+ * added after the last one (a place keeps its number), a link shows once both its places are
+ * there, and a place is outer while a neighbour of it is missing. add() returns the number of
+ * places before the disc.
+ */
+function growingGrid(w: number, full: FactionGraph) {
+  const index = new Map<number, number>();
+  const keys: number[] = [];
+  const graph: FactionGraph = {
+    count: 0,
+    keys,
+    links: { count: 0, a: [], b: [], length: [] },
+    target: new Uint8Array(0),
+    outer: new Uint8Array(0),
+    placeOf: (key) => index.get(key) ?? -1,
+  };
+  const L = full.links;
+  const add = (cx: number, cy: number, r: number): number => {
+    const from = keys.length;
     for (let p = 0; p < w * w; p++) {
-      const d = Math.hypot((p % w) - cx, Math.floor(p / w) - cy);
-      if (d > r) continue;
+      if (index.has(p) || Math.hypot((p % w) - cx, Math.floor(p / w) - cy) > r) continue;
       index.set(p, keys.length);
       keys.push(p);
-      outer.push(d > r - 1 ? 1 : 0);
     }
-    const pa: number[] = [];
-    const pb: number[] = [];
-    const pl: number[] = [];
-    for (let i = 0; i < a.length; i++) {
-      const u = index.get(a[i]);
-      const v = index.get(b[i]);
-      if (u === undefined || v === undefined) continue;
-      pa.push(u), pb.push(v), pl.push(len[i]);
+    const a: number[] = [];
+    const b: number[] = [];
+    const length: number[] = [];
+    const outer = new Uint8Array(keys.length);
+    for (let i = 0; i < L.count; i++) {
+      const u = index.get(L.a[i]);
+      const v = index.get(L.b[i]);
+      if (u !== undefined && v !== undefined) a.push(u), b.push(v), length.push(L.length[i]);
+      else if (u !== undefined) outer[u] = 1;
+      else if (v !== undefined) outer[v] = 1;
     }
-    return {
-      count: keys.length,
-      keys,
-      links: { count: pa.length, a: pa, b: pb, length: pl },
-      target: Uint8Array.from(keys, (k) => target[k]),
-      placeOf: (key) => index.get(key) ?? -1,
-      outer: Uint8Array.from(outer),
-    };
+    graph.links = { count: a.length, a, b, length };
+    graph.target = Uint8Array.from(keys, (k) => full.target[k]);
+    graph.outer = outer;
+    graph.count = keys.length;
+    return from;
   };
-  return { full, part };
+  return { graph, add };
 }
 
 /** Places 0 (home), 1 (on the way), 2 and 3 (to settle); links 0-1 and 1-2 of 2 ly, 0-3 of 5 ly. */
@@ -64,6 +81,55 @@ function graph(): FactionGraph {
 const def: FactionDef = { ...SOLAR_EMPIRE, startYear: 2027, incomeStep: 0.2, maxIncome: 100 };
 /** Exponential, k = 2 (version 1.19's default). */
 const EXP2 = { exp: true, k: 2 };
+
+const luminosity: CapacityRule = { by: 'luminosity', faint: 3, sun: 7, bright: 12 };
+/** Short jumps, so that small test regions hold several balls. */
+const PARAMS: JumpParams = { range: 2.5, hub: 1, kSun: 7, connect: true };
+/** Node keys: 1 for 'r', then the fields' nodes n0, n1, … */
+const nodeKey = (path: string) => (path === 'r' ? 1 : 2 + Number(path.slice(1)));
+
+function rng(seed: number): () => number {
+  return () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/**
+ * Stars on a jittered lattice (1.6 ly apart) filling a box from the origin, of varied luminosity,
+ * in nodes n0, n1, … of at most 4,000 stars (a node holds at most 8,192, see NODE_KEY_SHIFT).
+ */
+function field(size: [number, number, number], seed: number): PlaceSource[] {
+  const r = rng(seed);
+  const s = 1.6;
+  const stars: Star[] = [];
+  for (let k = 0; (k + 1) * s <= size[2]; k++)
+    for (let j = 0; (j + 1) * s <= size[1]; j++)
+      for (let i = 0; (i + 1) * s <= size[0]; i++) stars.push({ x: (i + 0.15 + 0.7 * r()) * s, y: (j + 0.15 + 0.7 * r()) * s, z: (k + 0.15 + 0.7 * r()) * s, logL: -3 + 4 * r() });
+  const nodes: PlaceSource[] = [];
+  for (let k = 0; k < stars.length; k += 4000) nodes.push(source(`n${nodes.length}`, stars.slice(k, k + 4000)));
+  return nodes;
+}
+
+/** A ball added to a region as the app adds it: its places, their links, the links joined in. */
+function addBall(region: FactionRegion, ball: Ball, sources: PlaceSource[], params = PARAMS) {
+  const batch = buildPlaces(sources, { centre: ball, radius: ball.r, include: region.include(ball), capacity: luminosity, nodeKey });
+  const patch = region.addPlaces(ball, batch);
+  region.addLinks(patch, computeJumpLinks(patch.input, params));
+  return patch;
+}
+
+/** Links as sorted pairs of their places' keys, with their kind (independent of place numbers). */
+function keyLinks(links: { count: number; a: ArrayLike<number>; b: ArrayLike<number>; kind: ArrayLike<number> }, keys: ArrayLike<number>): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < links.count; i++) {
+    const a = keys[links.a[i]], b = keys[links.b[i]];
+    out.push(`${Math.min(a, b)}-${Math.max(a, b)}/${links.kind[i]}`);
+  }
+  return out.sort();
+}
 
 describe('factions', () => {
   it('earns the step in its first year and as much more each year, up to the maximum', () => {
@@ -167,54 +233,51 @@ describe('factions', () => {
 
 describe('growing regions', () => {
   it('grows its region where its search reaches the edge, with the history of the whole network', () => {
-    const w = 41;
-    const { full, part } = grid(w);
-    const homes = [20 * w + 10, 20 * w + 30];
+    const w = 61;
+    const full = grid(w);
+    const homes = [30 * w + 15, 30 * w + 45];
     const history = (sims: FactionSim[]) => sims.map((s) => s.events.map((e) => `${e.year}:${s.graph.keys[e.place]}:${e.kind}`).join(' '));
-    const make = (graph: (i: number) => FactionGraph, home: (g: FactionGraph, i: number) => number) =>
-      homes.map((_, i) => {
-        const g = graph(i);
-        return new FactionSim(g, home(g, i), { ...def, id: `f${i}`, incomeStep: 0.5 }, { exp: false, k: 1 });
-      });
-    const whole = make(() => full, (_, i) => homes[i]);
-    new FactionsSim(whole).advanceTo(2400);
+    const faction = (g: FactionGraph, home: number, i: number) => new FactionSim(g, home, { ...def, id: `f${i}`, incomeStep: 0.5 }, { exp: false, k: 1 });
+    const whole = homes.map((h, i) => faction(full, h, i));
+    new FactionsSim(whole).advanceTo(2300);
 
     const run = (chunked: boolean) => {
-      const radius = [4, 4];
-      const sims = make(
-        (i) => part(homes[i] % w, Math.floor(homes[i] / w), radius[i]),
-        (g, i) => g.placeOf!(homes[i]),
-      );
+      const regions = homes.map((h) => {
+        const r = growingGrid(w, full);
+        r.add(h % w, Math.floor(h / w), 3);
+        return r;
+      });
+      const sims = regions.map((r, i) => faction(r.graph, r.graph.placeOf!(homes[i]), i));
       const all = new FactionsSim(sims);
       let growths = 0;
-      for (let k = 0; k < 100_000 && all.year < 2400; k++) {
-        all.advanceTo(2400, chunked && k % 3 === 0 ? -1 : Infinity);
+      for (let k = 0; k < 100_000 && all.year < 2300; k++) {
+        all.advanceTo(2300, chunked && k % 3 === 0 ? -1 : Infinity);
         const i = all.growing;
         if (i === null) continue;
         growths++;
         const s = sims[i];
         const before = history(sims);
-        radius[i] *= 1.5;
-        if (radius[i] > 50) s.finalRegion();
-        else {
-          const g = part(homes[i] % w, Math.floor(homes[i] / w), radius[i]);
-          const old = s.graph;
-          s.moveTo(g, (p) => g.placeOf!(old.keys[p] as number));
-        }
-        all.grown(i);
-        // the history so far is the same on the larger graph
+        // a disc around the place its search reached: that place is inner then
+        const key = s.graph.keys[s.edge] as number;
+        const from = regions[i].add(key % w, Math.floor(key / w), 3);
+        expect(regions[i].graph.outer![s.edge]).toBe(0);
+        s.extend();
+        all.grown(i, from);
+        // the history so far stays
         expect(history(sims)).toEqual(before);
       }
-      return { history: history(sims), growths };
+      return { history: history(sims), growths, sizes: regions.map((r) => r.graph.count) };
     };
     const grown = run(false);
-    expect(grown.growths).toBeGreaterThan(4);
+    expect(grown.growths).toBeGreaterThan(20);
     expect(grown.history).toEqual(history(whole));
+    // (each region holds what its faction reached, not the whole grid)
+    expect(Math.max(...grown.sizes)).toBeLessThan(0.8 * w * w);
     expect(run(true).history).toEqual(history(whole));
   });
 
   it('stops at its most colonies', () => {
-    const { full } = grid(30);
+    const full = grid(30);
     const sim = new FactionSim(full, 15 * 30 + 15, { ...def, incomeStep: 1, maxColonies: 12 }, { exp: false, k: 1 });
     sim.advanceTo(2300);
     expect(sim.colonies).toBe(12);
@@ -224,51 +287,33 @@ describe('growing regions', () => {
 });
 
 describe('faction world', () => {
-  it('lists the stars of each place compactly and finds places by key', async () => {
-    const { placeMembers } = await import('../../src/factions/world');
+  it('finds places by key', async () => {
     const { KeyIndex } = await import('../../src/factions/sim');
-    // two nodes: place 0 holds r0:1 and r1:0 (a system), place 1 r0:0, place 2 r1:2
-    const net = {
-      places: {
-        count: 3,
-        sources: [{ data: { path: 'r0' } }, { data: { path: 'r1' } }],
-        starPlace: new Map([
-          ['r0', Int32Array.from([1, 0, -1])],
-          ['r1', Int32Array.from([0, -1, 2])],
-        ]),
-      },
-    } as unknown as import('../../src/network/places').JumpNetwork;
-    const m = placeMembers(net);
-    expect([...m.start]).toEqual([0, 2, 3, 4]);
-    expect([...m.source]).toEqual([0, 1, 0, 1]);
-    expect([...m.index]).toEqual([1, 0, 0, 2]);
     const idx = new KeyIndex([30, 10, 20, 10.5], 4);
     expect([30, 10, 20, 10.5, 11].map((k) => idx.get(k))).toEqual([0, 1, 2, 3, -1]);
   });
 
   it('settles single stars of the chosen classes', async () => {
-    const { targetsOf, readDef } = await import('../../src/factions/world');
-    const { Flag } = await import('../../src/data/format');
-    // stars: a G dwarf (place 0), a K dwarf in a system with an M dwarf (place 1), an F star (2), an M dwarf (3)
-    const data = {
-      path: 'r0',
-      count: 5,
-      flags: new Uint16Array([0, Flag.IN_SYSTEM, Flag.IN_SYSTEM, 0, 0]),
-      spec: new Uint8Array([52, 51, 63, 35, 64]),
-    } as unknown as import('../../src/data/format').NodeData;
-    const net = {
-      places: {
-        count: 4,
-        repSource: Int32Array.from([0, 0, 0, 0]),
-        repIndex: Int32Array.from([0, 1, 3, 4]),
-        system: Float64Array.from([-1, 7, -1, -1]),
-        sources: [{ data }],
-      },
-    } as unknown as import('../../src/network/places').JumpNetwork;
-    const members = { start: Int32Array.from([0, 1, 3, 4, 5]), source: new Int32Array(5), index: Int32Array.from([0, 1, 2, 3, 4]) };
-    expect([...targetsOf(net, members, { targets: ['F', 'G', 'K'], singleOnly: true })]).toEqual([1, 0, 1, 0]);
-    expect([...targetsOf(net, members, { targets: ['F', 'G', 'K'], singleOnly: false })]).toEqual([1, 1, 1, 0]);
-    expect([...targetsOf(net, members, { targets: ['M'], singleOnly: true })]).toEqual([0, 0, 0, 1]);
+    const { readDef } = await import('../../src/factions/world');
+    // stars: a G dwarf, a K dwarf in a system with an M dwarf, an F star, an M dwarf
+    const src = source('r', [
+      { x: 0, logL: 0 },
+      { x: 10, logL: -0.5, system: 7 },
+      { x: 10.05, logL: -1.5, system: 7 },
+      { x: 20, logL: 0.3 },
+      { x: 30, logL: -1.5 },
+    ]);
+    src.data.spec.set([42, 51, 63, 35, 64]);
+    const region = new FactionRegion(9, { targets: ['F', 'G', 'K'], singleOnly: true }, nodeKey);
+    const ball = region.firstBall({ x: 15, y: 0, z: 0 });
+    addBall(region, ball, [src], { ...PARAMS, range: 9 });
+    const settles = () => [0, 1, 2, 3, 4].map((i) => region.target[region.placeOfStar('r', i)]);
+    expect(region.placeOfStar('r', 1)).toBe(region.placeOfStar('r', 2));
+    expect(settles()).toEqual([1, 0, 0, 1, 0]);
+    region.retarget({ targets: ['F', 'G', 'K'], singleOnly: false });
+    expect(settles()).toEqual([1, 1, 1, 1, 0]);
+    region.retarget({ targets: ['M'], singleOnly: true });
+    expect(settles()).toEqual([0, 0, 0, 0, 1]);
     // a year typed with a thousands separator is still the year (shown without one)
     const { ungroup } = await import('../../src/ui/faction-box');
     expect(['2.027', '2,027', '2 027', '2027', '-1.000', '2.5', '12.34'].map(ungroup)).toEqual(['2027', '2027', '2027', '2027', '-1000', '2.5', '12.34']);
@@ -278,11 +323,6 @@ describe('faction world', () => {
     expect(d.incomeStep).toBe(0.001);
     expect(d.maxColonies).toBe(1_000_000);
     expect(readDef({ region: 250 }).maxColonies).toBe(SOLAR_EMPIRE.maxColonies);
-    // the region grows from 100 ly by a quarter each time, to 500 ly
-    const { nextRegion, REGION_START } = await import('../../src/factions/world');
-    const radii = [REGION_START];
-    while (radii.length < 20 && radii[radii.length - 1] < 500) radii.push(nextRegion(radii[radii.length - 1]));
-    expect(radii).toEqual([100, 125, 156, 195, 244, 305, 381, 500]);
     expect(d.targets).toEqual(['G']);
     expect(d.color).toBe(SOLAR_EMPIRE.color);
   });
@@ -364,5 +404,193 @@ describe('factions in steps', () => {
     expect(pa.size).toBeGreaterThan(100);
     expect(pb.size).toBeGreaterThan(100);
     expect([...pa].filter((p) => pb.has(p))).toEqual([]);
+  });
+});
+
+describe('faction regions', () => {
+  it('links its first ball like the jump network around its home', () => {
+    const nodes = field([60, 60, 20], 1);
+    const region = new FactionRegion(PARAMS.range, def, nodeKey, 20);
+    const ball = region.firstBall({ x: 30, y: 30, z: 10 });
+    const batch = buildPlaces(nodes, { centre: ball, radius: ball.r, include: region.include(ball), capacity: luminosity, nodeKey });
+    const patch = region.addPlaces(ball, batch);
+    // (not shown before its links are there)
+    const [path, own] = [...batch.starPlace][0];
+    const star = own.findIndex((p) => p >= 0);
+    expect(region.placeOfStar(path, star)).toBe(-1);
+    expect(region.graph.count).toBe(0);
+    region.addLinks(patch, computeJumpLinks(patch.input, PARAMS));
+    expect(region.placeOfStar(path, star)).toBeGreaterThanOrEqual(0);
+    const net = computeNetwork(nodes, { centre: ball, radius: ball.r, capacity: luminosity, nodeKey, ...PARAMS });
+    expect(region.count).toBe(net.places.count);
+    expect(region.count).toBeGreaterThan(1000);
+    expect(keyLinks(region.links, region.keys)).toEqual(keyLinks(net.links, net.places.keys));
+    // the places within the margin of its edge are outer
+    const M = jumpMargin(PARAMS.range);
+    for (let p = 0; p < region.count; p++) {
+      const d = Math.hypot(region.positions[3 * p] - ball.x, region.positions[3 * p + 1] - ball.y, region.positions[3 * p + 2] - ball.z);
+      expect(region.outer[p]).toBe(ball.r - d < M ? 1 : 0);
+    }
+    expect(ballRadius(9)).toBe(104);
+    expect(ballRadius(4)).toBe(100);
+    expect(ballRadius(40)).toBe(290);
+  });
+
+  it('grows ball by ball: the links of inner places stay, the network connects what the range connects', () => {
+    const nodes = field([150, 70, 12], 2);
+    // (jumps short enough to leave some stars apart)
+    const params = { ...PARAMS, range: 1.9 };
+    const make = () => {
+      const region = new FactionRegion(params.range, def, nodeKey, 20);
+      let ball = region.firstBall({ x: 20, y: 35, z: 6 });
+      const seen: string[][] = [];
+      for (let k = 0; k < 8; k++) {
+        addBall(region, ball, nodes, params);
+        seen.push(keyLinks(region.links, region.keys));
+        // the next ball beyond the outer place farthest along x (and a little y), as a search reaching there would ask
+        let edge = -1;
+        let far = -Infinity;
+        for (let p = 0; p < region.count; p++) {
+          const f = region.positions[3 * p] + 0.4 * (k % 2 ? 1 : -1) * region.positions[3 * p + 1];
+          if (region.outer[p] && f > far) (far = f), (edge = p);
+        }
+        ball = region.growthBall(edge);
+        // (the place it was grown from lies deep inside the new ball)
+        const d = Math.hypot(region.positions[3 * edge] - ball.x, region.positions[3 * edge + 1] - ball.y, region.positions[3 * edge + 2] - ball.z);
+        expect(ball.r - d).toBeGreaterThan(region.margin);
+      }
+      return { region, seen };
+    };
+    const { region, seen } = make();
+    expect(region.balls).toHaveLength(8);
+    // the same balls give the same network
+    expect(make().seen).toEqual(seen);
+
+    // check each step again with the links of inner places noted
+    const check = new FactionRegion(params.range, def, nodeKey, 20);
+    const stay = new Map<number, string>();
+    const linksOf = (r: FactionRegion) => {
+      const own: string[][] = Array.from({ length: r.count }, () => []);
+      for (let i = 0; i < r.links.count; i++) {
+        const a = r.links.a[i], b = r.links.b[i];
+        const s = `${r.keys[a]}-${r.keys[b]}/${r.links.kind[i]}`;
+        own[a].push(s);
+        own[b].push(s);
+      }
+      return own.map((l) => l.sort().join(' '));
+    };
+    for (const ball of region.balls) {
+      addBall(check, ball, nodes, params);
+      const own = linksOf(check);
+      for (const [p, s] of stay) expect(own[p]).toBe(s);
+      for (let p = 0; p < check.count; p++) if (!check.outer[p] && !stay.has(p)) stay.set(p, own[p]);
+    }
+    expect(stay.size).toBeGreaterThan(region.count / 3);
+    expect(keyLinks(check.links, check.keys)).toEqual(seen[seen.length - 1]);
+
+    // links: a < b, each pair once, within range, capacity links within each place's capacity
+    const n = region.count;
+    const L = region.links;
+    const pairs = new Set<number>();
+    const capLinks = new Int32Array(n);
+    for (let i = 0; i < L.count; i++) {
+      expect(L.a[i]).toBeLessThan(L.b[i]);
+      expect(L.b[i]).toBeLessThan(n);
+      pairs.add(L.a[i] * n + L.b[i]);
+      expect(L.length[i]).toBeLessThanOrEqual(params.range + 1e-4);
+      if (L.kind[i] === LinkKind.CAPACITY) capLinks[L.a[i]]++, capLinks[L.b[i]]++;
+    }
+    expect(pairs.size).toBe(L.count);
+    for (let p = 0; p < n; p++) expect(capLinks[p]).toBeLessThanOrEqual(region.capacities[p]);
+    // its components are those of the pairs within range (no part left unconnected, none joined by a longer jump)
+    const components = (count: number, a: ArrayLike<number>, b: ArrayLike<number>) => {
+      const parent = Int32Array.from({ length: n }, (_, p) => p);
+      const find = (x: number): number => (parent[x] === x ? x : (parent[x] = find(parent[x])));
+      for (let i = 0; i < count; i++) {
+        const ra = find(a[i]), rb = find(b[i]);
+        if (ra !== rb) parent[Math.max(ra, rb)] = Math.min(ra, rb);
+      }
+      return Array.from({ length: n }, (_, p) => find(p));
+    };
+    const close = closePairs(region.positions.subarray(0, 3 * n), n, params.range);
+    const want = components(close.count, close.a, close.b);
+    expect(components(L.count, L.a, L.b)).toEqual(want);
+    expect(new Set(want).size).toBeGreaterThan(1);
+  });
+
+  it('joins a system that reaches into a new ball to its place', () => {
+    const src = source('r', [
+      { x: 0, logL: 0 },
+      { x: 18, logL: -0.5, system: 3 },
+      { x: 21, logL: 0.5, system: 3 },
+      { x: 23, logL: -1 },
+    ]);
+    const region = new FactionRegion(PARAMS.range, { targets: ['G'], singleOnly: false }, nodeKey, 20);
+    addBall(region, region.firstBall({ x: 0, y: 0, z: 0 }), [src]);
+    const p = region.placeOfStar('r', 1);
+    expect(p).toBeGreaterThanOrEqual(0);
+    expect(region.placeOfStar('r', 2)).toBe(-1);
+    const patch = addBall(region, { x: 20, y: 0, z: 0, r: 20 }, [src]);
+    // the far member joins the system's place; only star 3 is a new place
+    expect(region.placeOfStar('r', 2)).toBe(p);
+    expect(region.count).toBe(3);
+    expect(patch.from).toBe(2);
+    const members: number[] = [];
+    region.forEachMember(p, (_, i) => members.push(i));
+    expect(members.sort()).toEqual([1, 2]);
+    expect(region.memberCount(p)).toBe(2);
+  });
+
+  it('grows with its factions as the app grows it: the history of the network it ends with', () => {
+    const nodes = field([110, 110, 5], 3);
+    const centres = [
+      { x: 30, y: 55, z: 2.5 },
+      { x: 80, y: 55, z: 2.5 },
+    ];
+    const params = { ...PARAMS, range: 2.5 };
+    const factionDef = (i: number): FactionDef => ({ ...def, id: `f${i}`, incomeStep: 0.4, targets: ['O', 'B', 'A', 'F', 'G', 'K', 'M', 'BD', 'WD'] });
+    // every star settles (no classes in the fixture): mark them all
+    for (const n of nodes) n.data.spec.fill(42);
+    const regions = centres.map((c, i) => {
+      const r = new FactionRegion(params.range, factionDef(i), nodeKey, 16);
+      addBall(r, r.firstBall(c), nodes, params);
+      return r;
+    });
+    const home = (r: FactionRegion, c: { x: number; y: number }) => {
+      let best = -1;
+      let bd = Infinity;
+      for (let p = 0; p < r.count; p++) {
+        const d = Math.hypot(r.positions[3 * p] - c.x, r.positions[3 * p + 1] - c.y);
+        if (d < bd) (bd = d), (best = p);
+      }
+      return best;
+    };
+    const sims = regions.map((r, i) => new FactionSim(r.graph, home(r, centres[i]), factionDef(i), { exp: false, k: 1 }));
+    const all = new FactionsSim(sims);
+    let growths = 0;
+    for (let k = 0; k < 10_000 && all.year < 2200; k++) {
+      all.advanceTo(2200, Infinity);
+      const i = all.growing;
+      if (i === null) continue;
+      growths++;
+      const s = sims[i];
+      const r = regions[i];
+      const patch = addBall(r, r.growthBall(s.edge), nodes, params);
+      expect(r.outer[s.edge]).toBe(0);
+      s.extend();
+      all.grown(i, patch.from);
+    }
+    expect(growths).toBeGreaterThan(6);
+    // the same history on the regions it ended with, simulated from the start
+    const history = (list: FactionSim[]) => list.map((s) => s.events.map((e) => `${e.year}:${s.graph.keys[e.place]}:${e.kind}`).join(' '));
+    const again = regions.map((r, i) => new FactionSim({ ...r.graph, outer: undefined }, home(r, centres[i]), factionDef(i), { exp: false, k: 1 }));
+    new FactionsSim(again).advanceTo(2200);
+    expect(history(sims)).toEqual(history(again));
+    // both grew beyond their first balls; no system belongs to both
+    for (const r of regions) expect(r.balls.length).toBeGreaterThan(2);
+    const [a, b] = history(sims).map((h) => new Set(h.split(' ').map((e) => e.split(':')[1])));
+    expect(a.size).toBeGreaterThan(200);
+    expect(b.size).toBeGreaterThan(200);
+    expect([...a].filter((key) => b.has(key))).toEqual([]);
   });
 });

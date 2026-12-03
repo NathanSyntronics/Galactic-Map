@@ -21,8 +21,8 @@ export function ungroup(text: string): string {
   return /^[+-]?\d{1,3}([.,' \u00a0\u202f]\d{3})+$/.test(s) ? s.replace(/[.,' \u00a0\u202f]/g, '') : s;
 }
 
-/** What a change of a faction's parameters needs: a new simulation, or new networks first. */
-export type FactionChange = 'sim' | 'world';
+/** What a change of a faction's parameters needs: drawing it again (name, colour), a new simulation, or new networks first. */
+export type FactionChange = 'look' | 'sim' | 'world';
 
 /** A star chosen as a faction's home. */
 export interface HomeStar {
@@ -233,7 +233,7 @@ export class FactionBox {
       inp.addEventListener('change', () => {
         const v = inp.value.trim();
         if (v) {
-          set({ name: { en: v, de: v } }, 'sim');
+          set({ name: { en: v, de: v } }, 'look');
           this.render();
         }
       });
@@ -278,7 +278,7 @@ export class FactionBox {
     pick.value = d.color;
     pick.addEventListener('change', () => {
       swatch.style.background = pick.value;
-      set({ color: pick.value }, 'sim');
+      set({ color: pick.value }, 'look');
     });
     colour.appendChild(pick);
     details.appendChild(colour);

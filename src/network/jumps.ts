@@ -43,6 +43,13 @@ export interface JumpPlaces {
   capacities: ArrayLike<number>;
   /** Optional tie-break key per place, compared after the coordinates (for coincident places). */
   keys?: ArrayLike<number>;
+  /**
+   * Links each place has already (a part of a larger network computed before, see
+   * factions/region.ts): they use up its capacity, and a place with one is not alone.
+   */
+  taken?: ArrayLike<number>;
+  /** Component of each place in the larger network: places of one component are already connected (step 3). */
+  component?: ArrayLike<number>;
 }
 
 export interface JumpParams {
@@ -394,12 +401,16 @@ export function computeJumpLinks(places: JumpPlaces, params: JumpParams): JumpLi
     return placeCmp(u1, u2) || placeCmp(v1, v2);
   };
 
+  // capacity (it sets the hub weight) and what is left of it for new links
   const cap = new Int32Array(n);
+  const left = new Int32Array(n);
+  const taken = places.taken;
   let capSum = 0;
   for (let u = 0; u < n; u++) {
     const k = Math.max(0, Math.round(places.capacities[place[u]]) || 0);
     cap[u] = k;
-    capSum += k;
+    left[u] = taken ? Math.max(0, k - (taken[place[u]] || 0)) : k;
+    capSum += left[u];
   }
   const maxLinks = Math.floor(capSum / 2) + 2 * n;
   const la = new Uint32Array(maxLinks);
@@ -423,7 +434,7 @@ export function computeJumpLinks(places: JumpPlaces, params: JumpParams): JumpLi
   for (let j = 0; j < m; j++) {
     const u = cu[j], v = cv[j];
     const ww = w[u] * w[v];
-    if (ww === 0) continue;
+    if (ww === 0 || left[u] === 0 || left[v] === 0) continue;
     keyF[e] = dist(u, v) * ww;
     su[e] = u;
     sv[e++] = v;
@@ -437,7 +448,7 @@ export function computeJumpLinks(places: JumpPlaces, params: JumpParams): JumpLi
       if (d1 !== d2) return d1 < d2 ? -1 : 1;
       return pairCmp(u1, v1, u2, v2);
     });
-    const free = cap.slice();
+    const free = left.slice();
     for (let i = 0; i < e; i++) {
       const u = ku[i], v = kv[i];
       if (free[u] > 0 && free[v] > 0) {
@@ -449,6 +460,7 @@ export function computeJumpLinks(places: JumpPlaces, params: JumpParams): JumpLi
       }
     }
   }
+  if (taken) for (let u = 0; u < n; u++) deg[u] = taken[place[u]] || 0;
   for (let i = 0; i < count; i++) {
     deg[la[i]]++;
     deg[lb[i]]++;
@@ -485,6 +497,17 @@ export function computeJumpLinks(places: JumpPlaces, params: JumpParams): JumpLi
     const size = new Int32Array(n).fill(1);
     for (let i = 0; i < n; i++) parent[i] = i;
     let parts = n;
+    const component = places.component;
+    if (component) {
+      // (places of one component of the larger network are connected already)
+      const first = new Map<number, number>();
+      for (let u = 0; u < n; u++) {
+        const c = component[place[u]];
+        const f = first.get(c);
+        if (f === undefined) first.set(c, u);
+        else if (union(parent, size, f, u)) parts--;
+      }
+    }
     for (let i = 0; i < count; i++) if (union(parent, size, la[i], lb[i])) parts--;
     e = 0;
     if (parts > 1) {

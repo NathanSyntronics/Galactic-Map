@@ -59,6 +59,8 @@ export interface PlaceOptions {
   radius: number;
   /** Other end of a segment from the centre: then the stars within `radius` of the segment take part (a route corridor). */
   to?: { x: number; y: number; z: number };
+  /** Instead of the sphere (or corridor): the shown stars this accepts take part (a faction's region, see factions/region.ts). */
+  include?: (data: NodeData, i: number) => boolean;
   capacity: CapacityRule;
   /** Stable number per node path, for the tie-break key of a star. */
   nodeKey: (path: string) => number;
@@ -120,6 +122,7 @@ export function* placeSteps(sources: PlaceSource[], opt: PlaceOptions): Generato
   const { x: cx, y: cy, z: cz } = opt.centre;
   const r2 = opt.radius * opt.radius;
   const to = opt.to;
+  const include = opt.include;
   const max = opt.maxPlaces ?? Infinity;
   const nodeKeys = sources.map((s) => opt.nodeKey(s.data.path) * KEY_SHIFT);
   const byPosition = opt.capacity.by === 'position';
@@ -164,7 +167,9 @@ export function* placeSteps(sources: PlaceSource[], opt: PlaceOptions): Generato
     let own: Int32Array | null = null;
     for (let i = 0; i < d.count; i++) {
       if (!(sizes[i] > 0)) continue;
-      if (to) {
+      if (include) {
+        if (!include(d, i)) continue;
+      } else if (to) {
         if (!(segmentDistance2(p[3 * i], p[3 * i + 1], p[3 * i + 2], opt.centre, to) <= r2)) continue;
       } else {
         const dx = p[3 * i] - cx;

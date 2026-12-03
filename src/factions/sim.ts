@@ -27,7 +27,7 @@ export interface FactionDef {
   targets: ClassKey[];
   /** Only stars that are not part of a multiple system. */
   singleOnly: boolean;
-  /** Most colonies: then it stops growing (its region grows as far as needed, see FactionGraph.outer). */
+  /** Most colonies: then it stops growing (its region grows where needed, see FactionGraph.outer). */
   maxColonies: number;
 }
 
@@ -59,8 +59,8 @@ export interface FactionGraph {
   placeOf?: (key: number) => number;
   /**
    * 1 for the places near the edge of the region computed so far, whose links may still change
-   * with a larger region: a search that reaches one asks for the larger region first (GROW), so
-   * that the faction grows as in a network without an edge. Absent: the region is final.
+   * when it grows: a search that reaches one asks for a larger region first (GROW, FactionSim.edge),
+   * so that the faction grows as in a network without an edge. Absent: the region is final.
    */
   outer?: Uint8Array;
 }
@@ -69,7 +69,7 @@ export const COLONY = 1;
 export const STATION = 2;
 /** buy(): the search for the next route reached the deadline; it goes on in the next call. */
 export const SEARCHING = -2;
-/** buy(): the search reached the edge of the faction's region: it goes on once the graph is larger (moveTo) or final (finalRegion). */
+/** buy(): the search reached the edge of the faction's region (at FactionSim.edge): it goes on once the graph is larger (extend) or final (finalRegion). */
 export const GROW = -3;
 
 /** A system becomes the faction's: a station on the way or a colony at the end of a route. */
@@ -200,6 +200,8 @@ export class FactionSim {
   capped = false;
   /** Its home system belongs to another faction (it never starts). */
   homeTaken = false;
+  /** The outer place where its search reached the edge of its region (GROW), -1 before. */
+  edge = -1;
   /** Places another faction holds: closed to this one. */
   blocked: Uint8Array;
   /**
@@ -284,44 +286,27 @@ export class FactionSim {
   }
 
   /**
-   * The same faction on a larger graph (its region grown): its systems, the places closed to it,
-   * its events and its route mapped by `map` (old place to new, -1: gone); the search for the next
-   * route starts again from all its systems. Its history so far stays as it was: before the
-   * search reached the old graph's outer places, the larger graph gives the same routes.
+   * Its graph grew (factions/region.ts): places were added after the last one, and links changed
+   * only between places its search has not expanded (outer or new ones). Its arrays and the
+   * adjacency follow; the search goes on where it was, its costs so far stay right.
    */
-  moveTo(graph: FactionGraph, map: (place: number) => number): void {
-    const n = graph.count;
-    const owned = new Uint8Array(n);
-    const blocked = new Uint8Array(n);
-    for (let p = 0; p < this.graph.count; p++) {
-      if (!this.owned[p] && !this.blocked[p]) continue;
-      const q = map(p);
-      if (q < 0) continue;
-      if (this.owned[p]) owned[q] = this.owned[p];
-      else blocked[q] = 1;
+  extend(): void {
+    const n = this.graph.count;
+    if (n > this.owned.length) {
+      const size = Math.max(n, Math.ceil(1.25 * this.owned.length));
+      const grow = <T extends Uint8Array | Int32Array | Float64Array>(a: T, fill: number): T => {
+        const b = new (a.constructor as new (k: number) => T)(size);
+        b.set(a);
+        if (fill !== 0) b.fill(fill, a.length);
+        return b;
+      };
+      this.owned = grow(this.owned, 0);
+      this.blocked = grow(this.blocked, 0);
+      this.best = grow(this.best, Infinity);
+      this.pred = grow(this.pred, -1);
+      this.jump = grow(this.jump, 0);
     }
-    const at = (p: number) => (p < 0 ? -1 : map(p));
-    for (const e of this.events) {
-      e.place = at(e.place);
-      e.from = at(e.from);
-    }
-    if (this.route) {
-      for (const st of this.route) {
-        st.place = at(st.place);
-        st.from = at(st.from);
-      }
-      // (a route with a place gone is planned anew)
-      if (this.route.some((st) => st.place < 0)) this.route = null;
-    }
-    this.home = at(this.home);
-    this.graph = graph;
-    this.owned = owned;
-    this.blocked = blocked;
-    this.best = new Float64Array(n);
-    this.pred = new Int32Array(n);
-    this.jump = new Float64Array(n);
     this.adjacency();
-    this.recompute();
   }
 
   /** The graph's region cannot grow any more: its outer places are searched like the others. */
@@ -554,6 +539,7 @@ export class FactionSim {
         // the edge of the region computed so far: a larger region first (its links there may
         // differ); the place goes back into the frontier
         w.push(u, cost, this.graph.keys[u]);
+        this.edge = u;
         return 'grow';
       }
       this.expand(u, cost);
@@ -638,7 +624,7 @@ export class FactionsSim {
   private readonly placeOf: ((key: number) => number)[];
   /**
    * The faction (index) whose search reached the edge of its region: the simulation waits until
-   * its graph is larger or final (FactionSim.moveTo or finalRegion, then grown).
+   * its graph is larger or final (FactionSim.extend or finalRegion, then grown).
    */
   growing: number | null = null;
 
@@ -666,21 +652,25 @@ export class FactionsSim {
   }
 
   /**
-   * Faction i's graph grew (or became final): the others' systems are closed to it in its new
-   * places too, and the simulation goes on.
+   * Faction i's graph grew by the places from `from` on (FactionSim.extend), or became final: those
+   * of them another faction holds are closed to it, and the simulation goes on.
    */
-  grown(i: number): void {
+  grown(i: number, from = this.sims[i].graph.count): void {
     const s = this.sims[i];
     if (this.placeOf.length) {
-      const look = (this.placeOf[i] = FactionsSim.lookup(s.graph));
-      this.sims.forEach((o, j) => {
-        if (j === i) return;
-        for (const e of o.events) {
-          if (e.place < 0) continue;
-          const p = look(o.graph.keys[e.place]);
-          if (p >= 0) s.block(p);
+      this.placeOf[i] = FactionsSim.lookup(s.graph);
+      const g = s.graph;
+      for (let p = from; p < g.count; p++) {
+        const key = g.keys[p];
+        for (let j = 0; j < this.sims.length; j++) {
+          if (j === i) continue;
+          const q = this.placeOf[j](key);
+          if (q >= 0 && this.sims[j].owned[q]) {
+            s.block(p);
+            break;
+          }
         }
-      });
+      }
     }
     if (this.growing === i) this.growing = null;
   }

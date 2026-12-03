@@ -1,5 +1,6 @@
 // A jump network's links computed off the main thread (see links-async.ts): a large network (a
-// faction's region of 500 ly: 900,000 places) takes a second or more, which would stop the map.
+// route's corridor, a ball of a faction's region with long jumps) can take a second or more, which
+// would stop the map.
 import { computeJumpLinks, type JumpParams, type JumpPlaces } from './jumps';
 
 interface Job {

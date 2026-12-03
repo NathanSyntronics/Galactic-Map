@@ -110,7 +110,8 @@ import { SettingsPanel } from './ui/panel';
 import { FilterBox, type FilterAttribute, type FilterRow } from './ui/filter-box';
 import { FactionBox, factionName, type FactionChange, type HomeStar } from './ui/faction-box';
 import { COLONY, FactionSim, FactionsSim, type FactionDef, type FactionEvent } from './factions/sim';
-import { REGION_MAX, REGION_START, factionWorld, nextRegion, readDefs, saveDefs, targetsOf, type FactionWorld } from './factions/world';
+import { readDefs, saveDefs } from './factions/world';
+import { FactionRegion, REGION_MAX_PLACES, type Ball } from './factions/region';
 import { FactionLines } from './render/faction-lines';
 import { RouteBox, type RouteNames } from './ui/route-box';
 import { CLOCK_MAX_JD, CLOCK_MIN_JD, PlanetTimeControl, formatClockDate, yearOfJd } from './ui/time-control';
@@ -194,11 +195,13 @@ const ROUTE_DELAY_MS = 400;
  */
 const FILTER_MAX_BYTES = 48e6;
 /**
- * Most data loaded for a faction's region (its network is computed from all of it): 500 ly around
- * the Sun take 84 MB.
+ * Most data loaded for one ball of a faction's region (its places come from all of it): a ball of
+ * 104 ly around the Sun takes about 13 MB.
  */
 const FACTION_MAX_BYTES = 100e6;
-/** Most candidate pairs of a faction's network (500 ly around the Sun: 2.5 million). */
+/** Colours of the stars of a faction's region (not needed: placeSteps reads the sizes). */
+const NO_COLOURS = new Uint8Array(0);
+/** Most candidate pairs of a ball of a faction's region (far more than a ball has with the default range: a limit for very long jumps). */
 const FACTION_MAX_PAIRS = 8_000_000;
 /** A change of the jump network's settings rebuilds the factions' networks this long after the last one. */
 const FACTION_DELAY_MS = 800;
@@ -210,27 +213,34 @@ const FACTION_DRAW_MS = 150;
  */
 const FACTION_FRAME_MS = 6;
 
-/** One faction's run: its region's nodes, then its world and simulation (docs/FACTIONS.md). */
+/**
+ * One faction's run: its region (balls of the jump network, the first around its home) and its
+ * simulation (docs/FACTIONS.md).
+ */
 interface FactionRun {
   def: FactionDef;
   centre: Vector3;
   /** The home star in the node data. */
   home: { path: string; index: number } | null;
+  region: FactionRegion | null;
+  /** Its first ball is linked: the simulation can start. */
+  linked: boolean;
+  /** The ball being added (the first one, or where its search reached the edge), and its nodes. */
+  ball: Ball | null;
   nodes: OctreeNode[];
-  world: FactionWorld | null;
+  /** Nodes of the ball loaded so far. */
+  loaded: number;
   sim: FactionSim | null;
   /** Events drawn (those up to the year on the clock), and of them colonies and stations. */
   shown: number;
   colonies: number;
   stations: number;
-  /** Nodes of the region loaded so far. */
-  loaded: number;
-  /** Radius (ly) of its region around its home: of its world, or of the larger one being made (growing). */
-  radius: number;
-  /** A larger region is being loaded and computed (its search reached the edge of its world). */
+  /** A ball is being added after the first (its search reached the edge; the simulation waits). */
   growing: boolean;
-  /** Its network is being computed. */
+  /** The ball's network is being computed. */
   building: boolean;
+  /** Its region has its most places (REGION_MAX_PLACES): it grows no more. */
+  full: boolean;
   error: 'noHome' | 'network' | null;
 }
 
@@ -1267,9 +1277,18 @@ export class App {
     // the filter's sphere while it loads, then the nodes of the stars it found
     const fr = this.filterRun;
     if (fr) for (const n of fr.nodes) if (!this.selectedPaths.has(n.path) && n !== pending && (!fr.done || fr.set.has(n.path))) extra.push(n);
-    // the factions' regions while their networks are computed, then the nodes of their systems
+    // the balls of the factions' regions while they are added, and the nodes of their systems
+    const factionNodes = new Set<OctreeNode>();
     for (const run of this.factionRuns) {
-      for (const n of run.nodes) if (!this.selectedPaths.has(n.path) && (!run.world || run.growing || this.factionPaths.has(n.path))) extra.push(n);
+      for (const n of run.nodes) if (!this.selectedPaths.has(n.path) && (run.region?.sourceIndex(n.path) ?? -1) < 0) factionNodes.add(n);
+    }
+    for (const path of this.factionPaths) {
+      const n = this.octree.nodes.get(path);
+      if (n && !this.selectedPaths.has(path)) factionNodes.add(n);
+    }
+    if (factionNodes.size) {
+      for (const n of extra) factionNodes.delete(n);
+      extra.push(...factionNodes);
     }
     // the root node holds the Sun, whose label stays while the stars are hidden (not drawn)
     if (hidden && starLabelMode(s.radius) === 'sun' && !extra.includes(this.octree.root)) extra.push(this.octree.root);
@@ -2934,7 +2953,13 @@ export class App {
     this.factionDefs = defs;
     saveDefs(defs);
     if (change === 'world') this.rebuildFactions();
-    else this.resimulateFactions();
+    else if (change === 'look' && this.factionRuns.length === Math.min(defs.length, MAX_FACTION_COLOURS)) {
+      // a new name or colour: the same simulations, drawn again (a grown region would be made anew)
+      this.factionRuns.forEach((run, k) => (run.def = defs[k]));
+      this.applyFactionColours();
+      this.showFactions(true);
+      this.factionStatusYear = NaN;
+    } else this.resimulateFactions();
   }
 
   /** The jump costs set for the jump network (the factions use them too). */
@@ -2944,14 +2969,16 @@ export class App {
 
   /** New simulations on the same networks (income, costs, targets, names, colours). */
   private resimulateFactions(): void {
-    // (a deleted or added faction changes the runs: new networks)
-    if (this.factionRuns.length !== Math.min(this.factionDefs.length, MAX_FACTION_COLOURS)) {
+    // (a deleted or added faction changes the runs; a region grown beyond its first ball was shaped by
+    // the old simulation: both are made anew, so that the same parameters always give the same history)
+    const grown = this.factionRuns.some((r) => r.growing || (r.region?.balls.length ?? 0) > 1);
+    if (grown || this.factionRuns.length !== Math.min(this.factionDefs.length, MAX_FACTION_COLOURS)) {
       this.rebuildFactions();
       return;
     }
     this.factionRuns.forEach((run, k) => {
       run.def = this.factionDefs[k];
-      if (run.world) run.world.graph.target = targetsOf(run.world.net, run.world.members, run.def);
+      run.region?.retarget(run.def);
     });
     this.startFactionSims();
   }
@@ -2963,17 +2990,17 @@ export class App {
   private startFactionSims(): void {
     this.factionSims = null;
     for (const run of this.factionRuns) run.sim = null;
-    if (this.factionRuns.some((r) => !r.world && !r.error)) return;
+    if (this.factionRuns.some((r) => !r.linked && !r.error)) return;
     const cost = this.routeCost(this.store.get());
     const sims: FactionSim[] = [];
     for (const run of this.factionRuns) {
-      if (!run.world || !run.home) continue;
-      const place = placeOfStar(run.world.net.places, run.home.path, run.home.index);
+      if (!run.region || !run.linked || !run.home) continue;
+      const place = run.region.placeOfStar(run.home.path, run.home.index);
       if (place < 0) {
         run.error = 'noHome';
         continue;
       }
-      run.sim = new FactionSim(run.world.graph, place, run.def, cost);
+      run.sim = new FactionSim(run.region.graph, place, run.def, cost);
       sims.push(run.sim);
     }
     this.factionSims = sims.length ? new FactionsSim(sims) : null;
@@ -3005,7 +3032,24 @@ export class App {
     }
     this.applyFactionColours();
     for (const def of this.factionDefs.slice(0, MAX_FACTION_COLOURS)) {
-      const run: FactionRun = { def, centre: new Vector3(), home: null, nodes: [], world: null, sim: null, shown: 0, error: null, loaded: 0, radius: REGION_START, growing: false, building: false, colonies: 0, stations: 0 };
+      const run: FactionRun = {
+        def,
+        centre: new Vector3(),
+        home: null,
+        region: null,
+        linked: false,
+        ball: null,
+        nodes: [],
+        loaded: 0,
+        sim: null,
+        shown: 0,
+        colonies: 0,
+        stations: 0,
+        growing: false,
+        building: false,
+        full: false,
+        error: null,
+      };
       this.factionRuns.push(run);
       void this.prepareFaction(run, token);
     }
@@ -3073,16 +3117,20 @@ export class App {
     }
     run.home = { path: home.path, index: home.index };
     run.centre.copy(home.pos);
-    await this.loadFactionRegion(run, token);
+    run.region = new FactionRegion(this.store.get().jumpRange, run.def, (path) => this.nodeKey(path));
+    run.ball = run.region.firstBall(run.centre);
+    await this.loadFactionBall(run, token);
   }
 
-  /** The nodes of a faction's region (run.radius) requested; its network follows once they are loaded (factionProgress). */
-  private async loadFactionRegion(run: FactionRun, token: number): Promise<void> {
+  /** The nodes of the ball a faction's region gets (run.ball) requested; its network follows once they are loaded (factionProgress). */
+  private async loadFactionBall(run: FactionRun, token: number): Promise<void> {
     const oct = this.octree;
-    if (!oct || !run.home) return;
-    // the region's sub-manifests and nodes, coarse to fine, up to FACTION_MAX_BYTES
+    const ball = run.ball;
+    if (!oct || !run.home || !ball) return;
+    const centre = new Vector3(ball.x, ball.y, ball.z);
+    // the ball's sub-manifests and nodes, coarse to fine, up to FACTION_MAX_BYTES
     for (let k = 0; k < 64; k++) {
-      const todo = sphereNodes(oct.root, run.centre, run.radius, FACTION_MAX_BYTES).nodes.filter((n) => Octree.hasUnloaded(n));
+      const todo = sphereNodes(oct.root, centre, ball.r, FACTION_MAX_BYTES).nodes.filter((n) => Octree.hasUnloaded(n));
       if (!todo.length) break;
       try {
         await Promise.all(todo.map((n) => oct.loadSub(n, this.fetchRows)));
@@ -3092,11 +3140,13 @@ export class App {
       }
       if (token !== this.factionToken) return;
     }
-    const nodes = sphereNodes(oct.root, run.centre, run.radius, FACTION_MAX_BYTES).nodes;
-    // (and the home star's own node, wherever the budget ends)
-    const own = await this.reachNode(run.home.path);
-    if (token !== this.factionToken) return;
-    if (own && !nodes.includes(own)) nodes.push(own);
+    const nodes = sphereNodes(oct.root, centre, ball.r, FACTION_MAX_BYTES).nodes;
+    if (!run.linked) {
+      // (and the home star's own node, wherever the budget ends)
+      const own = await this.reachNode(run.home.path);
+      if (token !== this.factionToken) return;
+      if (own && !nodes.includes(own)) nodes.push(own);
+    }
     run.nodes = nodes;
     run.loaded = 0;
     this.lodDirty = true;
@@ -3104,62 +3154,43 @@ export class App {
   }
 
   /**
-   * Faction i's search reached the edge of its region (FactionsSim.growing): the region grows by
-   * REGION_GROWTH (its nodes loaded, its network computed, the simulation moved onto it), or, at
-   * REGION_MAX, its edge becomes final. The simulation waits meanwhile.
+   * Faction i's search reached the edge of its region (FactionsSim.growing): a ball is added beyond
+   * the place it reached (its nodes loaded, its places linked, the simulation goes on in the larger
+   * region), or, with the most places, the region stays as it is. The simulation waits meanwhile.
    */
   private growFaction(i: number): void {
     const all = this.factionSims;
     const sim = all?.sims[i];
     const run = this.factionRuns.find((r) => r.sim === sim);
-    if (!all || !sim || !run || run.growing) return;
-    if (run.radius >= REGION_MAX) {
+    if (!all || !sim || !run?.region || run.growing) return;
+    const region = run.region;
+    if (region.count >= REGION_MAX_PLACES || sim.edge < 0) {
+      run.full = region.count >= REGION_MAX_PLACES;
+      region.finish();
       sim.finalRegion();
       all.grown(i);
+      this.factionStatusYear = NaN;
       return;
     }
     run.growing = true;
-    run.radius = nextRegion(run.radius);
-    // (no network of the old nodes meanwhile: factionProgress waits for the new list)
+    run.ball = region.growthBall(sim.edge);
     run.nodes = [];
     run.loaded = 0;
     this.factionStatusYear = NaN;
-    void this.loadFactionRegion(run, this.factionToken);
+    void this.loadFactionBall(run, this.factionToken);
   }
 
-  /** A faction's larger world: its simulation moved onto it (the same history), and on. */
-  private applyGrowth(run: FactionRun, world: FactionWorld | null): void {
-    const all = this.factionSims;
-    const sim = run.sim;
-    const old = run.world;
-    run.growing = false;
-    this.factionStatusYear = NaN;
-    if (!all || !sim || !old) {
-      if (world) run.world = world;
-      return;
-    }
-    if (world?.graph.placeOf) {
-      const keys = old.graph.keys;
-      const placeOf = world.graph.placeOf;
-      sim.moveTo(world.graph, (p) => placeOf(keys[p]));
-      run.world = world;
-    } else {
-      // (no larger network: the region stays as it is)
-      sim.finalRegion();
-    }
-    all.grown(all.sims.indexOf(sim));
-  }
-
-  /** Once a faction's region is loaded: its network and world; once all are there: the simulations. */
+  /** Once a faction's ball is loaded: its places and links (one ball after the other, of all factions). */
   private factionProgress(): void {
     const loader = this.loader;
     if (!loader) return;
     for (const run of this.factionRuns) {
-      if ((run.world && !run.growing) || run.error || run.building || !run.nodes.length) continue;
+      const region = run.region;
+      if (!region || !run.ball || run.error || run.building || !run.nodes.length) continue;
       let loaded = 0;
       let failed = 0;
       for (const n of run.nodes) {
-        if (loader.get(n.path)) loaded++;
+        if (region.sourceIndex(n.path) >= 0 || loader.get(n.path)) loaded++;
         else if (loader.hasFailed(n.path)) failed++;
       }
       if (loaded !== run.loaded) {
@@ -3167,74 +3198,89 @@ export class App {
         this.factionStatusYear = NaN;
       }
       if (loaded + failed < run.nodes.length) continue;
-      // one network after the other (each takes a few frames' time in one piece)
+      // one ball after the other (each takes a few frames' time in one piece)
       const token = this.factionToken;
       run.building = true;
-      this.factionBuild = this.factionBuild.then(() => this.buildFactionWorld(run, token)).catch((err) => console.error('faction network failed', err));
+      this.factionBuild = this.factionBuild.then(() => this.addFactionBall(run, token)).catch((err) => console.error('faction network failed', err));
     }
   }
 
   /**
-   * The faction's network and world, then (once every faction's is there) the simulations. The
-   * work is spread over frames and the links are computed in a worker: a region of 500 ly holds
-   * 900,000 places, which would otherwise stop the map for seconds.
+   * A ball of a faction's region: the stars shown in its nodes (styled as for the jump network on
+   * the map, each node once), their places, and the links around it, computed in a worker; the work
+   * is spread over frames. Then the simulations start (the first ball, once every faction's is
+   * there) or the faction's goes on in the larger region.
    */
-  private async buildFactionWorld(run: FactionRun, token: number): Promise<void> {
-    if (token !== this.factionToken) return;
+  private async addFactionBall(run: FactionRun, token: number): Promise<void> {
+    const region = run.region;
+    const ball = run.ball;
+    if (token !== this.factionToken || !region || !ball) return;
     const s = this.store.get();
-    // the stars shown with the current settings, as for the jump network on the map
     const plan = buildPlan(s, this.attrs);
-    const sources: PlaceSource[] = [];
     let slice = performance.now();
     const pause = async (): Promise<boolean> => {
       await new Promise((r) => requestAnimationFrame(r));
       slice = performance.now();
       return token === this.factionToken;
     };
+    const sources: PlaceSource[] = [];
     for (const n of run.nodes) {
+      const k = region.sourceIndex(n.path);
+      if (k >= 0) {
+        sources.push(region.sources[k]);
+        continue;
+      }
       const data = this.loader?.get(n.path);
       if (!data) continue;
-      const colors = new Uint8Array(3 * data.count);
       const sizes = new Float32Array(data.count);
-      computeStyle(data, s, plan, colors, sizes);
-      sources.push({ data, colors, sizes });
+      computeStyle(data, s, plan, new Uint8Array(3 * data.count), sizes);
+      const src: PlaceSource = { data, sizes, colors: NO_COLOURS };
+      region.addSource(src);
+      sources.push(src);
       if (performance.now() - slice > FACTION_FRAME_MS && !(await pause())) return;
     }
-    const centre = { x: run.centre.x, y: run.centre.y, z: run.centre.z };
-    const radius = run.radius;
-    const steps = placeSteps(sources, { centre, radius, capacity: this.capacityRule(s), nodeKey: (path) => this.nodeKey(path) });
+    const steps = placeSteps(sources, { centre: ball, radius: ball.r, include: region.include(ball), capacity: this.capacityRule(s), nodeKey: (path) => this.nodeKey(path) });
     let step = steps.next();
     while (!step.done) {
       if (performance.now() - slice > FACTION_FRAME_MS && !(await pause())) return;
       step = steps.next();
     }
-    const places = step.value;
-    if (!(await pause())) return;
-    const links = await computeJumpLinksAsync(places, { range: s.jumpRange, hub: s.jumpHub, kSun: s.jumpSun, connect: s.jumpConnect, maxCandidates: FACTION_MAX_PAIRS });
+    if (performance.now() - slice > FACTION_FRAME_MS && !(await pause())) return;
+    const patch = region.addPlaces(ball, step.value);
+    const links = await computeJumpLinksAsync(patch.input, { range: s.jumpRange, hub: s.jumpHub, kSun: s.jumpSun, connect: s.jumpConnect, maxCandidates: FACTION_MAX_PAIRS });
     if (token !== this.factionToken) return;
     run.building = false;
-    let world: FactionWorld | null = null;
-    if (!links.overflow) {
-      // (the stars' colours and sizes are not needed any more)
-      for (const src of sources) {
-        src.colors = new Uint8Array(0);
-        src.sizes = new Float32Array(0);
+    run.ball = null;
+    run.nodes = [];
+    this.factionStatusYear = NaN;
+    const all = this.factionSims;
+    const sim = run.sim;
+    if (links.overflow) {
+      // too many candidate pairs (very long jumps): no network, or the region stays as it was
+      if (!run.linked) {
+        run.error = 'network';
+        this.startFactionSims();
+        return;
       }
-      const net: JumpNetwork = { places, centre, region: radius, range: s.jumpRange, links, overflow: null };
-      // the places near the edge, whose links a larger region may change, make it grow (up to REGION_MAX)
-      const inner = radius >= REGION_MAX ? undefined : radius - jumpMargin(s.jumpRange);
-      world = factionWorld(net, run.def, (path) => this.nodeKey(path), inner);
-    }
-    if (run.growing) {
-      this.applyGrowth(run, world);
+      run.growing = false;
+      run.full = true;
+      region.finish();
+      if (all && sim) {
+        sim.finalRegion();
+        all.grown(all.sims.indexOf(sim));
+      }
       return;
     }
-    if (world) run.world = world;
-    else {
-      run.error = 'network';
-      this.factionStatusYear = NaN;
+    region.addLinks(patch, links);
+    if (!run.linked) {
+      run.linked = true;
+      this.startFactionSims();
+      return;
     }
-    this.startFactionSims();
+    run.growing = false;
+    if (!all || !sim) return;
+    sim.extend();
+    all.grown(all.sims.indexOf(sim), patch.from);
   }
 
   /** Per frame: the factions simulated up to the year on the clock, drawn when their systems change. */
@@ -3283,8 +3329,8 @@ export class App {
     const touched = new Set<string>();
     let added = false;
     this.factionRuns.forEach((run, f) => {
-      const { sim, world } = run;
-      if (!sim || !world) return;
+      const { sim, region } = run;
+      if (!sim || !region) return;
       const count = sim.countAt(year);
       const rgb = hexToRgb(run.def.color);
       for (let e = run.shown; e < count; e++) {
@@ -3313,26 +3359,24 @@ export class App {
 
   /** One event: its stars' rims and faction, and the jump that reached it (in the faction's colour, RGB). */
   private drawFactionEvent(run: FactionRun, f: number, ev: FactionEvent, touched: Set<string>, rgb: readonly number[]): void {
-    const world = run.world!;
+    const region = run.region!;
     const colony = ev.kind === COLONY;
     if (colony) run.colonies++;
     else run.stations++;
     const code = MARK_FACTION + 2 * f + (colony ? 0 : 1);
     if (ev.place < 0) return;
-    const { start, source, index } = world.members;
-    const sources = world.net.places.sources;
-    for (let j = start[ev.place]; j < start[ev.place + 1]; j++) {
-      const path = sources[source[j]].data.path;
+    region.forEachMember(ev.place, (src, i) => {
+      const path = src.data.path;
       let a = this.factionMarks.get(path);
       if (!a) {
-        a = new Uint8Array(sources[source[j]].data.count);
+        a = new Uint8Array(src.data.count);
         this.factionMarks.set(path, a);
       }
-      a[index[j]] = code;
+      a[i] = code;
       touched.add(path);
-    }
+    });
     if (ev.from >= 0) {
-      const pos = world.net.places.positions;
+      const pos = region.positions;
       const a = 3 * ev.from;
       const b = 3 * ev.place;
       this.factionLines.add(pos[a], pos[a + 1], pos[a + 2], pos[b], pos[b + 1], pos[b + 2], rgb, !colony);
@@ -3353,8 +3397,8 @@ export class App {
       run.shown = 0;
       run.colonies = 0;
       run.stations = 0;
-      const { sim, world } = run;
-      if (!sim || !world) return;
+      const { sim, region } = run;
+      if (!sim || !region) return;
       const count = sim.countAt(year);
       const rgb = hexToRgb(run.def.color);
       for (let e = 0; e < count; e++) this.drawFactionEvent(run, f, sim.events[e], touched, rgb);
@@ -3399,10 +3443,10 @@ export class App {
   private factionOfStar(info: StarInfo): FactionMembership | null {
     const code = this.factionCode(info.key);
     const run = code ? this.factionRuns[(code - MARK_FACTION) >> 1] : undefined;
-    if (!run?.sim || !run.world) return null;
+    if (!run?.sim || !run.region) return null;
     // since when: the event of its place among those drawn
     const at = info.key.lastIndexOf(':');
-    const place = placeOfStar(run.world.net.places, info.key.slice(0, at), Number(info.key.slice(at + 1)));
+    const place = run.region.placeOfStar(info.key.slice(0, at), Number(info.key.slice(at + 1)));
     const ev = place < 0 ? undefined : run.sim.events.slice(0, run.shown).find((e) => e.place === place);
     if (!ev) return null;
     return { name: factionName(run.def), color: run.def.color, colony: ev.kind === COLONY, since: ev.year };
@@ -3448,9 +3492,15 @@ export class App {
         const done = run.shown === sim.events.length;
         if (sim.capped && done) text += ` · ${t('factionCapped')}`;
         else if (sim.exhausted && done) text += ` · ${t('factionExhausted')}`;
-        else if (run.growing) text += ` · ${t('factionGrowing', { radius: formatNumber(run.radius), loaded: run.loaded, total: run.nodes.length || '…' })}`;
+        else if (run.growing && run.ball) {
+          // (how far from home the new ball reaches)
+          const b = run.ball;
+          const reach = Math.hypot(b.x - run.centre.x, b.y - run.centre.y, b.z - run.centre.z) + b.r;
+          text += ` · ${t('factionGrowing', { radius: formatNumber(Math.round(reach)), loaded: run.loaded, total: run.nodes.length || '…' })}`;
+        }
         // (the simulation is behind the clock: a fast clock or a jump ahead)
         else if (this.factionSims && yearOfJd(this.planetJd()) > this.factionSims.year + 1) text += ` · ${t('factionCatchingUp')}`;
+        if (run.full) text += ` · ${t('factionRegionFull')}`;
         say(text);
       }
     }
