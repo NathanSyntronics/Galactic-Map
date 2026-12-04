@@ -58,6 +58,12 @@ export interface FactionGraph {
    */
   placeOf?: (key: number) => number;
   /**
+   * The keys of all stars of a place (the members of its system), where the graph knows them: the
+   * other factions find the system by any of them in their own networks (FactionsSim). Absent: the
+   * place's key alone.
+   */
+  members?: (place: number, fn: (key: number) => void) => void;
+  /**
    * 1 for the places near the edge of the region computed so far, whose links may still change
    * when it grows: a search that reaches one asks for a larger region first (GROW, FactionSim.edge),
    * so that the faction grows as in a network without an edge. Absent: the region is final.
@@ -608,8 +614,9 @@ export class KeyIndex {
 /**
  * Several factions growing together: year by year, each gets its income, then they buy their
  * jumps in turn (one each, round and round, as long as any can), so that none is served first. A
- * system (by the stable key of its brightest star) that one faction takes is closed to the others,
- * also in their own networks; a home system already taken leaves the later faction without a start.
+ * system that one faction takes is closed to the others, also in their own networks, where it is
+ * found by the stable key of any of its stars (FactionGraph.members; a faction's region may hold
+ * only some of them); a home system already taken leaves the later faction without a start.
  */
 export class FactionsSim {
   year: number;
@@ -635,14 +642,21 @@ export class FactionsSim {
     const homes = new Set<number>();
     sims.forEach((s, i) => {
       if (s.home < 0 || s.homeTaken) return;
-      const key = s.graph.keys[s.home];
-      if (homes.has(key)) {
+      let held = false;
+      FactionsSim.keysOf(s.graph, s.home, (key) => (held ||= homes.has(key)));
+      if (held) {
         s.loseHome();
         return;
       }
-      homes.add(key);
+      FactionsSim.keysOf(s.graph, s.home, (key) => homes.add(key));
       this.taken(i, s.home);
     });
+  }
+
+  /** The keys of a place's stars (FactionGraph.members), or its key alone. */
+  private static keysOf(graph: FactionGraph, place: number, fn: (key: number) => void): void {
+    if (graph.members) graph.members(place, fn);
+    else fn(graph.keys[place]);
   }
 
   private static lookup(graph: FactionGraph): (key: number) => number {
@@ -652,36 +666,42 @@ export class FactionsSim {
   }
 
   /**
-   * Faction i's graph grew by the places from `from` on (FactionSim.extend), or became final: those
-   * of them another faction holds are closed to it, and the simulation goes on.
+   * Faction i's graph grew by the places from `from` on, and its older places `changed` got stars
+   * (a system's members, see FactionRegion.addPlaces), or it became final (FactionSim.extend,
+   * finalRegion): those another faction holds, by any of their stars, are closed to it, and the
+   * simulation goes on.
    */
-  grown(i: number, from = this.sims[i].graph.count): void {
+  grown(i: number, from = this.sims[i].graph.count, changed: ArrayLike<number> = []): void {
     const s = this.sims[i];
     if (this.placeOf.length) {
       this.placeOf[i] = FactionsSim.lookup(s.graph);
-      const g = s.graph;
-      for (let p = from; p < g.count; p++) {
-        const key = g.keys[p];
-        for (let j = 0; j < this.sims.length; j++) {
-          if (j === i) continue;
-          const q = this.placeOf[j](key);
-          if (q >= 0 && this.sims[j].owned[q]) {
-            s.block(p);
-            break;
-          }
-        }
-      }
+      for (let p = from; p < s.graph.count; p++) if (this.heldByOther(i, p)) s.block(p);
+      for (let k = 0; k < changed.length; k++) if (this.heldByOther(i, changed[k])) s.block(changed[k]);
     }
     if (this.growing === i) this.growing = null;
   }
 
-  /** Faction i took one of its places: closed to the others. */
+  /** Whether another faction holds a place of faction i (the place of one of its stars there). */
+  private heldByOther(i: number, place: number): boolean {
+    let held = false;
+    FactionsSim.keysOf(this.sims[i].graph, place, (key) => {
+      for (let j = 0; j < this.sims.length && !held; j++) {
+        if (j === i) continue;
+        const q = this.placeOf[j](key);
+        held = q >= 0 && this.sims[j].owned[q] !== 0;
+      }
+    });
+    return held;
+  }
+
+  /** Faction i took one of its places: closed to the others (wherever they hold one of its stars). */
   private taken(i: number, place: number): void {
-    const key = this.sims[i].graph.keys[place];
-    this.sims.forEach((o, j) => {
-      if (j === i) return;
-      const p = this.placeOf[j](key);
-      if (p >= 0) o.block(p);
+    FactionsSim.keysOf(this.sims[i].graph, place, (key) => {
+      this.sims.forEach((o, j) => {
+        if (j === i) return;
+        const p = this.placeOf[j](key);
+        if (p >= 0) o.block(p);
+      });
     });
   }
 

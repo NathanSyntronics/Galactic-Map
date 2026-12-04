@@ -35,6 +35,8 @@ log = logging.getLogger(__name__)
 GAIA_TAP = "https://gea.esac.esa.int/tap-server/tap"
 MAXREC = 1_000_000
 CHUNK_ROWS = 25_000
+#: a piece that comes back short anyway is asked for again in halves, down to pieces of this size
+MIN_SPLIT_ROWS = 1_000
 MAX_SOURCE_ID = 6_917_528_997_577_384_320  # 2^35 * 12 * 4^12 (largest HEALPix level-12 index + 1)
 COLUMNS = (
     "g.source_id, g.ra, g.dec, g.parallax, g.parallax_error, g.pmra, g.pmdec, g.ruwe, "
@@ -190,23 +192,33 @@ def _fetch_range(name: str, lo: int, hi: int, rel: Release = DR3) -> pd.DataFram
     The anonymous Gaia TAP service silently truncates large synchronous results, so every
     piece is checked against a COUNT(*) of the same range (for DR4, whose rows come once per DR3
     neighbour, by the number of distinct sources; the pieces are kept smaller for the extra rows).
+    A piece that comes back short anyway is asked for again in halves (on 2026-12-04 the archive
+    cut off pieces of 19,000 rows at 16,385, which the same query got in full a few hours later);
+    a piece of at most MIN_SPLIT_ROWS that is still short stops the build.
     """
     n = _count(name, lo, hi, rel)
     if n == 0:
         return pd.DataFrame()
     limit = CHUNK_ROWS if rel is DR3 else CHUNK_ROWS // 2
     if n > limit and hi - lo > 1:
-        mid = lo + (hi - lo) // 2
-        return pd.concat([_fetch_range(name, lo, mid, rel), _fetch_range(name, mid, hi, rel)], ignore_index=True)
+        return _halves(name, lo, hi, rel)
     if rel is DR3:
         q = QUERIES[name].format(cols=COLUMNS, lo=lo, hi=hi)
     else:
         q = DR4_QUERIES[name].format(cols=DR4_COLUMNS, lo=lo, hi=hi)
     df = tap_sync(GAIA_TAP, q, timeout=900, maxrec=MAXREC)
     got = len(df) if rel is DR3 else (df["source_id"].nunique() if len(df) else 0)
+    if got < n and len(df) < MAXREC and n > MIN_SPLIT_ROWS and hi - lo > 1:
+        log.warning("Gaia %s %s range [%d, %d): got %d of %d sources, asking again in halves", rel.label, name, lo, hi, got, n)
+        return _halves(name, lo, hi, rel)
     if got != n or len(df) >= MAXREC:
         raise RuntimeError(f"Gaia {rel.label} {name} range [{lo}, {hi}): got {got} sources, expected {n}")
     return df
+
+
+def _halves(name: str, lo: int, hi: int, rel: Release) -> pd.DataFrame:
+    mid = lo + (hi - lo) // 2
+    return pd.concat([_fetch_range(name, lo, mid, rel), _fetch_range(name, mid, hi, rel)], ignore_index=True)
 
 
 def fetch_xmatch(

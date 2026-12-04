@@ -4,11 +4,14 @@
 // computed again only around it: the links of the places deep inside (farther than the margin from
 // the edge) never change again. So the simulation goes on where it was, and the region takes as
 // much memory as the faction's arms need, not a sphere around its home as large as its farthest arm.
+import type { Vector3 } from 'three';
 import { CLASS_KEYS, classKeyOf, type ClassKey } from '../data/filter';
 import type { NodeData } from '../data/format';
+import { starCoord, starPosition } from '../data/motion';
 import { NODE_KEY_SHIFT } from '../data/octree';
-import type { JumpLinks, JumpPlaces } from '../network/jumps';
-import { jumpMargin, type PlaceSet, type PlaceSource } from '../network/places';
+import { closePairs, type JumpLinks, type JumpPlaces } from '../network/jumps';
+import { MERGE_DISTANCE, jumpMargin, type PlaceSet, type PlaceSource } from '../network/places';
+import { starLogL } from '../render/starfield';
 import type { FactionDef, FactionGraph } from './sim';
 
 export interface Ball {
@@ -29,6 +32,12 @@ export const REGION_BALL = 100;
  * their stars and the simulation. Along its arms a faction reaches some 700 ly from the Sun with them.
  */
 export const REGION_MAX_PLACES = 900_000;
+/**
+ * Date of the stars' positions in a region, in years since their epoch (J2016.0): a fixed one, not
+ * the clock's, so that the same parameters always give the same region and history however the
+ * clock was run (over the centuries a faction grows, its stars move by hundredths of a light year).
+ */
+export const REGION_DT = 0;
 
 /**
  * Radius of the balls: REGION_BALL, or more for long jumps, so that a new ball, whose centre lies
@@ -50,6 +59,8 @@ export interface RegionPatch {
   input: Required<Pick<JumpPlaces, 'count' | 'positions' | 'capacities' | 'keys' | 'taken' | 'component'>>;
   /** Places that the ball takes deeper than the margin: their links stay as they are from now on. */
   inner: Int32Array;
+  /** Older places that got stars of the ball (members of their systems, close pairs). */
+  joined: Int32Array;
 }
 
 interface LinkArrays {
@@ -69,33 +80,43 @@ function grown<T extends Uint8Array | Int32Array | Float32Array | Float64Array>(
   return b;
 }
 
+/** A star's class as stored per place: 1 + its index in CLASS_KEYS, 0 for none. */
+function classIndex(d: NodeData, i: number): number {
+  const cls = classKeyOf(d, i);
+  return cls ? CLASS_KEYS.indexOf(cls) + 1 : 0;
+}
+
 /**
  * The places, stars and links of a faction's region, grown ball by ball (addPlaces, then the
  * patch's links computed, then addLinks). Places are only added, so a place keeps its number.
  *
- * Which links change: a place is outer while it lies within the margin (jumpMargin) of the
- * region's edge, measured as its depth in the ball that holds it deepest. A new ball computes the
- * links among its new places and the outer places near it again, given the links these have to the
- * other places (taken) and the components of the rest of the network; every other link stays. A
- * place the search expanded was inner, so its links and the costs found through them stay right.
+ * Which links change: a place is outer until a ball holds it deeper than the margin (jumpMargin)
+ * from its edge. A new ball computes the links among its new places and the outer places near it
+ * again, given the links these have to the other places (taken) and the components of the rest of
+ * the network; every other link stays. A place the search expanded was inner, so its links and the
+ * costs found through them stay right.
+ *
+ * A star of a ball that belongs to an older place joins it: a member of its multiple system, or a
+ * star closer than MERGE_DISTANCE (a pair that the edge of an older ball parted), as a ball's own
+ * places are grouped. The most luminous star gives the place its class and capacity; its key and
+ * position stay those of its first star (its links to inner places keep their lengths).
  */
 export class FactionRegion {
   readonly balls: Ball[] = [];
   readonly margin: number;
   readonly radius: number;
   count = 0;
-  // (per place some 50 bytes, its stars 12 bytes each: a region of 900,000 places holds 60 MB)
+  // (per place some 45 bytes, its stars 12 bytes each: a region of 900,000 places holds 55 MB)
   positions = new Float64Array(0);
   /** Capacity (wanted links) of each place, at most 255. */
   capacities = new Uint8Array(0);
+  /** Key of the place's first star (nodeKey * NODE_KEY_SHIFT + index): ties, and the place's star (starAt). */
   keys = new Float64Array(0);
-  /** Class of the representative star (1 + its index in CLASS_KEYS, 0: none). */
+  /** Class of its most luminous star (1 + its index in CLASS_KEYS, 0: none). */
   private classOf = new Uint8Array(0);
-  /** 1 for a multiple system (its representative has a system id). */
+  /** 1 for a multiple system (its first star has a system id). */
   private inSystem = new Uint8Array(0);
-  /** Depth in the ball that holds the place deepest (ly). */
-  depth = new Float32Array(0);
-  /** 1 while the place lies within the margin of the edge (its links may still change). */
+  /** 1 until a ball holds the place deeper than the margin (its links may still change). */
   outer = new Uint8Array(0);
   target = new Uint8Array(0);
   /** Stars of each place: a list through `memberNext` from `memberHead` (-1: end). */
@@ -106,6 +127,8 @@ export class FactionRegion {
   private members = 0;
   /** The loaded nodes the places' stars are in, with the stars shown (sizes > 0). */
   readonly sources: PlaceSource[] = [];
+  /** The key of each source's first star (nodeKey * NODE_KEY_SHIFT). */
+  private readonly sourceKeys: number[] = [];
   private readonly sourceOf = new Map<string, number>();
   /** Place of every star by node path (-1: none). */
   readonly starPlace = new Map<string, Int32Array>();
@@ -132,7 +155,15 @@ export class FactionRegion {
     this.radius = Math.max(radius, 2 * this.margin + 1);
     this.def = def;
     this.want = new Set(def.targets);
-    this.graph = { count: 0, keys: this.keys, links: this.links, target: this.target, outer: this.outer, placeOf: (key) => this.placeOfKey(key) };
+    this.graph = {
+      count: 0,
+      keys: this.keys,
+      links: this.links,
+      target: this.target,
+      outer: this.outer,
+      placeOf: (key) => this.placeOfKey(key),
+      members: (place, fn) => this.memberKeys(place, fn),
+    };
   }
 
   /** The first ball, around the home. */
@@ -182,18 +213,20 @@ export class FactionRegion {
     const have = this.sourceOf.get(src.data.path);
     if (have !== undefined) return have;
     this.sources.push(src);
+    this.sourceKeys.push(this.nodeKey(src.data.path) * NODE_KEY_SHIFT);
     this.sourceOf.set(src.data.path, this.sources.length - 1);
     return this.sources.length - 1;
   }
 
-  /** placeSteps' filter for a ball: its stars that have no place yet. */
+  /** placeSteps' filter for a ball: its stars that have no place yet (where they are at REGION_DT). */
   include(ball: Ball): (d: NodeData, i: number) => boolean {
     const r2 = ball.r * ball.r;
     let path = '';
     let own: Int32Array | undefined;
     return (d, i) => {
-      const p = d.positions;
-      const dx = p[3 * i] - ball.x, dy = p[3 * i + 1] - ball.y, dz = p[3 * i + 2] - ball.z;
+      const dx = starCoord(d, 3 * i, REGION_DT) - ball.x;
+      const dy = starCoord(d, 3 * i + 1, REGION_DT) - ball.y;
+      const dz = starCoord(d, 3 * i + 2, REGION_DT) - ball.z;
       if (dx * dx + dy * dy + dz * dz > r2) return false;
       if (d.path !== path) {
         path = d.path;
@@ -205,8 +238,8 @@ export class FactionRegion {
 
   /**
    * A ball's places (placeSteps with `include`, its sources the region's): they are added (a star
-   * of a system that has a place already joins it), and the part of the network to compute again
-   * is returned. Until addLinks the graph does not show them.
+   * that belongs to an older place joins it, see the class), and the part of the network to compute
+   * again is returned. Until addLinks the graph does not show them.
    */
   addPlaces(ball: Ball, batch: PlaceSet): RegionPatch {
     const from = this.count;
@@ -220,15 +253,40 @@ export class FactionRegion {
       const dx = pos[3 * p] - ball.x, dy = pos[3 * p + 1] - ball.y, dz = pos[3 * p + 2] - ball.z;
       if (dx * dx + dy * dy + dz * dz < reach2) near.push(p);
     }
-    // the new places (or the place a system has already)
-    this.ensure(from + batch.count);
     for (const src of batch.sources) this.addSource(src);
-    const placeOfBatch = new Int32Array(batch.count);
+    // the ball's places that join an older one: their system's, or else one closer than MERGE_DISTANCE
+    const joinTo = this.closeTo(near, batch);
     for (let q = 0; q < batch.count; q++) {
       const sid = batch.system[q];
       const have = sid >= 0 ? this.systemPlace.get(sid) : undefined;
-      if (have !== undefined) {
-        placeOfBatch[q] = have;
+      if (have !== undefined) joinTo[q] = have;
+    }
+    // the new places
+    this.ensure(from + batch.count);
+    const placeOfBatch = new Int32Array(batch.count);
+    const brightest = new Map<number, { logL: number; key: number }>();
+    for (let q = 0; q < batch.count; q++) {
+      const sid = batch.system[q];
+      const d = batch.sources[batch.repSource[q]].data;
+      const i = batch.repIndex[q];
+      const old = joinTo[q];
+      if (old >= 0) {
+        placeOfBatch[q] = old;
+        if (sid >= 0 && !this.systemPlace.has(sid)) this.systemPlace.set(sid, old);
+        let b = brightest.get(old);
+        if (!b) {
+          b = this.brightestMember(old);
+          brightest.set(old, b);
+        }
+        // a more luminous star gives the place its class and capacity (its links are computed
+        // again: it lies near the edge, so it is outer and near the ball)
+        const logL = starLogL(d, i);
+        if (this.outer[old] && (logL > b.logL || (logL === b.logL && batch.keys[q] < b.key))) {
+          b.logL = logL;
+          b.key = batch.keys[q];
+          this.capacities[old] = Math.min(255, Math.max(0, batch.capacities[q]));
+          this.classOf[old] = classIndex(d, i);
+        }
         continue;
       }
       const p = this.count++;
@@ -238,17 +296,15 @@ export class FactionRegion {
       this.positions[3 * p + 2] = batch.positions[3 * q + 2];
       this.capacities[p] = Math.min(255, Math.max(0, batch.capacities[q]));
       this.keys[p] = batch.keys[q];
-      const cls = classKeyOf(batch.sources[batch.repSource[q]].data, batch.repIndex[q]);
-      this.classOf[p] = cls ? CLASS_KEYS.indexOf(cls) + 1 : 0;
+      this.classOf[p] = classIndex(d, i);
       this.inSystem[p] = sid >= 0 ? 1 : 0;
-      this.depth[p] = -Infinity;
       this.outer[p] = 1;
       this.memberHead[p] = -1;
       this.parent[p] = p;
       if (sid >= 0) this.systemPlace.set(sid, p);
     }
+    const joined = Int32Array.from(brightest.keys());
     // their stars
-    const joined: number[] = [];
     for (const [path, own] of batch.starPlace) {
       const s = this.sourceOf.get(path)!;
       let mine = this.starPlace.get(path);
@@ -262,7 +318,6 @@ export class FactionRegion {
         const p = placeOfBatch[own[i]];
         mine[i] = p;
         this.addMember(p, s, i);
-        if (p < from) joined.push(p);
       }
     }
     for (let p = from; p < this.count; p++) this.target[p] = this.targetOf(p);
@@ -315,11 +370,13 @@ export class FactionRegion {
       keys[k] = this.keys[p];
     }
 
-    // depths: the places in the ball (a new one may lie in older balls too, where its node was not loaded)
+    // the outer places the ball takes deeper than the margin (a new one may lie in older balls too,
+    // where its node was not loaded; an older one lies less deep than the margin in every older ball)
     const inner: number[] = [];
     const r2 = ball.r * ball.r;
     const others = this.balls.filter((b) => Math.hypot(b.x - ball.x, b.y - ball.y, b.z - ball.z) < b.r + ball.r);
     for (let p = 0; p < this.count; p++) {
+      if (!this.outer[p]) continue;
       const dx = this.positions[3 * p] - ball.x, dy = this.positions[3 * p + 1] - ball.y, dz = this.positions[3 * p + 2] - ball.z;
       const d2 = dx * dx + dy * dy + dz * dz;
       if (d2 > r2 && p < from) continue;
@@ -330,13 +387,54 @@ export class FactionRegion {
           depth = Math.max(depth, b.r - Math.sqrt(x * x + y * y + z * z));
         }
       }
-      if (depth > this.depth[p]) {
-        if (this.depth[p] < M && depth >= M) inner.push(p);
-        this.depth[p] = depth;
-      }
+      if (depth >= M) inner.push(p);
     }
     this.balls.push(ball);
-    return { ball, from, places, input: { count: n, positions, capacities, keys, taken, component }, inner: Int32Array.from(inner) };
+    return { ball, from, places, input: { count: n, positions, capacities, keys, taken, component }, inner: Int32Array.from(inner), joined };
+  }
+
+  /**
+   * For each of a ball's places the nearest older place closer than MERGE_DISTANCE (-1: none), among
+   * the outer ones near the ball: a pair that the edge of an older ball parted (that place lies at
+   * the edge), merged as placeSteps merges the places of a ball.
+   */
+  private closeTo(near: number[], batch: PlaceSet): Int32Array {
+    const out = new Int32Array(batch.count).fill(-1);
+    const n0 = near.length;
+    if (!n0 || !batch.count) return out;
+    const xyz = new Float64Array(3 * (n0 + batch.count));
+    for (let k = 0; k < n0; k++) xyz.set(this.positions.subarray(3 * near[k], 3 * near[k] + 3), 3 * k);
+    xyz.set(batch.positions.subarray(0, 3 * batch.count), 3 * n0);
+    const close = closePairs(xyz, n0 + batch.count, MERGE_DISTANCE);
+    const best = new Float64Array(batch.count).fill(Infinity);
+    for (let j = 0; j < close.count; j++) {
+      // (pairs a < b: an older place and one of the ball's)
+      const a = close.a[j], b = close.b[j];
+      if (a >= n0 || b < n0) continue;
+      const q = b - n0;
+      const d2 = (xyz[3 * a] - xyz[3 * b]) ** 2 + (xyz[3 * a + 1] - xyz[3 * b + 1]) ** 2 + (xyz[3 * a + 2] - xyz[3 * b + 2]) ** 2;
+      if (d2 < best[q] || (d2 === best[q] && near[a] < out[q])) {
+        best[q] = d2;
+        out[q] = near[a];
+      }
+    }
+    return out;
+  }
+
+  /** The most luminous star of a place (ties: the smaller key), as placeSteps chooses a place's star. */
+  private brightestMember(place: number): { logL: number; key: number } {
+    const b = { logL: -Infinity, key: Infinity };
+    for (let m = this.memberHead[place]; m >= 0; m = this.memberNext[m]) {
+      const s = this.memberSource[m];
+      const i = this.memberIndex[m];
+      const logL = starLogL(this.sources[s].data, i);
+      const key = this.sourceKeys[s] + i;
+      if (logL > b.logL || (logL === b.logL && key < b.key)) {
+        b.logL = logL;
+        b.key = key;
+      }
+    }
+    return b;
   }
 
   /** The patch's links (computeJumpLinks of its input): the network and the graph complete again. */
@@ -403,6 +501,24 @@ export class FactionRegion {
     for (let m = this.memberHead[place]; m >= 0; m = this.memberNext[m]) fn(this.sources[this.memberSource[m]], this.memberIndex[m]);
   }
 
+  /** The keys of a place's stars (FactionGraph.members). */
+  memberKeys(place: number, fn: (key: number) => void): void {
+    for (let m = this.memberHead[place]; m >= 0; m = this.memberNext[m]) fn(this.sourceKeys[this.memberSource[m]] + this.memberIndex[m]);
+  }
+
+  /**
+   * Where a place's star (that of its key) is at `dt` years after the positions' epoch, as the map
+   * draws it then; the place's own position (at REGION_DT) if the star is not found.
+   */
+  starAt(place: number, dt: number, out: Vector3): Vector3 {
+    const key = this.keys[place];
+    for (let m = this.memberHead[place]; m >= 0; m = this.memberNext[m]) {
+      const s = this.memberSource[m];
+      if (this.sourceKeys[s] + this.memberIndex[m] === key) return starPosition(this.sources[s].data, this.memberIndex[m], dt, out);
+    }
+    return out.set(this.positions[3 * place], this.positions[3 * place + 1], this.positions[3 * place + 2]);
+  }
+
   /** The place that holds the star of a key (nodeKey * NODE_KEY_SHIFT + index), -1: none. */
   private placeOfKey(key: number): number {
     const node = Math.floor(key / NODE_KEY_SHIFT);
@@ -447,7 +563,6 @@ export class FactionRegion {
     this.keys = grown(this.keys, size);
     this.classOf = grown(this.classOf, size);
     this.inSystem = grown(this.inSystem, size);
-    this.depth = grown(this.depth, size);
     this.outer = grown(this.outer, size);
     this.target = grown(this.target, size);
     this.memberHead = grown(this.memberHead, size);

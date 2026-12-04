@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { FactionRegion, ballRadius, type Ball } from '../../src/factions/region';
+import { moveTo } from '../../src/data/motion';
+import { FactionRegion, REGION_DT, ballRadius, type Ball } from '../../src/factions/region';
 import { COLONY, FactionSim, FactionsSim, SOLAR_EMPIRE, STATION, colonyIncome, type FactionDef, type FactionGraph } from '../../src/factions/sim';
 import { LinkKind, closePairs, computeJumpLinks, type JumpParams } from '../../src/network/jumps';
-import { buildPlaces, computeNetwork, jumpMargin, type CapacityRule, type PlaceSource } from '../../src/network/places';
+import { MERGE_DISTANCE, buildPlaces, computeNetwork, jumpMargin, type CapacityRule, type PlaceSource } from '../../src/network/places';
 import { source, type Star } from './fixtures/stars';
 
 /**
@@ -115,7 +116,7 @@ function field(size: [number, number, number], seed: number): PlaceSource[] {
 
 /** A ball added to a region as the app adds it: its places, their links, the links joined in. */
 function addBall(region: FactionRegion, ball: Ball, sources: PlaceSource[], params = PARAMS) {
-  const batch = buildPlaces(sources, { centre: ball, radius: ball.r, include: region.include(ball), capacity: luminosity, nodeKey });
+  const batch = buildPlaces(sources, { centre: ball, radius: ball.r, include: region.include(ball), dt: REGION_DT, capacity: luminosity, nodeKey });
   const patch = region.addPlaces(ball, batch);
   region.addLinks(patch, computeJumpLinks(patch.input, params));
   return patch;
@@ -228,6 +229,38 @@ describe('factions', () => {
     expect(d.homeTaken).toBe(true);
     expect(d.events).toEqual([]);
     expect(c.events[0].place).toBe(0);
+  });
+
+  it('knows a system in another faction by any of its stars', () => {
+    // two-place graphs (home, a system to settle); members: the keys of each place's stars
+    const graphOf = (members: number[][]): FactionGraph => ({
+      count: 2,
+      keys: [members[0][0], members[1][0]],
+      links: { count: 1, a: [0], b: [1], length: [5] },
+      target: Uint8Array.from([0, 1]),
+      placeOf: (key) => members.findIndex((m) => m.includes(key)),
+      members: (p, fn) => members[p].forEach(fn),
+    });
+    const pair = (ma: number[][], mb: number[][]) => {
+      const a = new FactionSim(graphOf(ma), 0, { ...def, id: 'a', incomeStep: 1 }, EXP2);
+      const b = new FactionSim(graphOf(mb), 0, { ...def, id: 'b', incomeStep: 1, startYear: 2100 }, EXP2);
+      const all = new FactionsSim([a, b]);
+      all.advanceTo(2050);
+      expect(a.owned[1]).toBe(COLONY);
+      return { b, all };
+    };
+    // A takes a system that B knows by another star (stars 100 and 101; B has only 101): closed to B
+    const first = pair([[1], [100, 101]], [[2], [101]]);
+    expect(first.b.blocked[1]).toBe(1);
+    // B's place of a system gets the star A holds it by (B's region grew): closed to B from then on
+    const mb = [[2], [101]];
+    const second = pair([[1], [100]], mb);
+    expect(second.b.blocked[1]).toBe(0);
+    mb[1].push(100);
+    second.all.grown(1, 2, [1]);
+    expect(second.b.blocked[1]).toBe(1);
+    second.all.advanceTo(2200);
+    expect(second.b.owned[1]).toBe(0);
   });
 });
 
@@ -578,7 +611,7 @@ describe('faction regions', () => {
       const patch = addBall(r, r.growthBall(s.edge), nodes, params);
       expect(r.outer[s.edge]).toBe(0);
       s.extend();
-      all.grown(i, patch.from);
+      all.grown(i, patch.from, patch.joined);
     }
     expect(growths).toBeGreaterThan(6);
     // the same history on the regions it ended with, simulated from the start
@@ -592,5 +625,143 @@ describe('faction regions', () => {
     expect(a.size).toBeGreaterThan(200);
     expect(b.size).toBeGreaterThan(200);
     expect([...a].filter((key) => b.has(key))).toEqual([]);
+  });
+
+  it('takes a place a hair less deep than the margin inside with the next ball', () => {
+    // range 9: margin 27, balls of 104 ly. Stars along x every 4.5 ly, and one at x = 77, y = 0.01
+    // (as float32): 26.9999994 ly deep in the first ball, outer (a depth kept as float32 reads 27)
+    const stars: Star[] = [];
+    for (let x = 0; x <= 234; x += 4.5) stars.push({ x, logL: 0 });
+    stars.push({ x: 77, y: Math.fround(0.01), logL: 0 });
+    const src = source('r', stars);
+    // only the stars beyond 100 ly are settled, so the search goes out along the row
+    src.data.spec.set(stars.map((s) => (s.x > 100 ? 42 : 255)));
+    const params = { ...PARAMS, range: 9 };
+    const factionDef: FactionDef = { ...def, targets: ['G'], incomeStep: 1 };
+    const region = new FactionRegion(params.range, factionDef, nodeKey);
+    addBall(region, region.firstBall({ x: 0, y: 0, z: 0 }), [src], params);
+    const odd = region.placeOfStar('r', stars.length - 1);
+    expect(region.outer[odd]).toBe(1);
+    const sim = new FactionSim(region.graph, region.placeOfStar('r', 0), factionDef, EXP2);
+    const all = new FactionsSim([sim]);
+    const edges: number[] = [];
+    for (let k = 0; k < 20 && all.year < 2300; k++) {
+      all.advanceTo(2300);
+      if (all.growing === null) continue;
+      edges.push(sim.edge);
+      const patch = addBall(region, region.growthBall(sim.edge), [src], params);
+      expect(region.outer[sim.edge]).toBe(0);
+      sim.extend();
+      all.grown(0, patch.from, patch.joined);
+    }
+    // it grew there first, then on: every growth at another place, and the faction reached its stars
+    expect(edges[0]).toBe(odd);
+    expect(new Set(edges).size).toBe(edges.length);
+    expect(all.year).toBe(2300);
+    expect(sim.colonies).toBeGreaterThan(20);
+  });
+
+  it('closes a system to a faction whose region gets the member another faction holds it by', () => {
+    // K stars every 2 ly (M stars from 34 ly on); a system at 11 ly: a G star at 10.95 ly, an M
+    // star at 11.05 ly. A (home at 0) holds it all and settles it; B (home at 30, from 2040) has
+    // only the M star at first, at the edge of its first ball (19 ly): its growth adds the G star to
+    // that place
+    const stars: Star[] = [];
+    for (let x = -30; x <= 60; x += 2) stars.push({ x, logL: -0.5 });
+    stars.push({ x: 10.95, logL: 0.5, system: 7 }, { x: 11.05, logL: -1.5, system: 7 });
+    const src = source('r', stars);
+    src.data.spec.set([...stars.slice(0, -2).map((s) => (s.x >= 34 ? 63 : 51)), 42, 63]);
+    const g = stars.length - 2;
+    const m = stars.length - 1;
+    const defs: FactionDef[] = [
+      { ...def, id: 'a', targets: ['G'], singleOnly: false, incomeStep: 1, maxColonies: 2 },
+      { ...def, id: 'b', targets: ['G', 'M'], singleOnly: false, incomeStep: 1, startYear: 2040 },
+    ];
+    const homes = [0, 30];
+    const regions = defs.map((d, i) => {
+      const r = new FactionRegion(PARAMS.range, d, nodeKey, 19);
+      addBall(r, r.firstBall({ x: homes[i], y: 0, z: 0 }), [src]);
+      return r;
+    });
+    expect(regions[1].placeOfStar('r', g)).toBe(-1);
+    expect(regions[1].outer[regions[1].placeOfStar('r', m)]).toBe(1);
+    const sims = regions.map((r, i) => new FactionSim(r.graph, r.placeOfStar('r', stars.findIndex((s) => s.x === homes[i])), defs[i], EXP2));
+    const all = new FactionsSim(sims);
+    let grew = 0;
+    for (let k = 0; k < 100 && all.year < 2200; k++) {
+      all.advanceTo(2200);
+      const i = all.growing;
+      if (i === null) continue;
+      if (i === 1) grew++;
+      const patch = addBall(regions[i], regions[i].growthBall(sims[i].edge), [src]);
+      sims[i].extend();
+      all.grown(i, patch.from, patch.joined);
+    }
+    // B's region holds the whole system now, as one place; A holds it, B never does
+    const [pa, pb] = regions.map((r) => r.placeOfStar('r', g));
+    expect(grew).toBeGreaterThan(0);
+    expect(regions[1].placeOfStar('r', m)).toBe(pb);
+    expect(sims[0].owned[pa]).toBe(COLONY);
+    expect(sims[1].owned[pb]).toBe(0);
+    expect(sims[1].blocked[pb]).toBe(1);
+    // and no star belongs to both factions
+    const held = (r: FactionRegion, s: FactionSim) => new Set(stars.map((_, i) => i).filter((i) => r.placeOfStar('r', i) >= 0 && s.owned[r.placeOfStar('r', i)]));
+    const [ha, hb] = regions.map((r, i) => held(r, sims[i]));
+    expect(hb.size).toBeGreaterThan(5);
+    expect([...ha].filter((i) => hb.has(i))).toEqual([]);
+  });
+
+  it('joins a close pair that the edge of an older ball parted, as one ball groups it', () => {
+    // stars every 2 ly but at 20; a pair at 19.98 (an M star, in the first ball) and 20.03 ly (a
+    // brighter G star, beyond it), 0.05 ly apart
+    const stars: Star[] = [];
+    for (let x = -10; x <= 50; x += 2) if (x !== 20) stars.push({ x, logL: -0.5 });
+    stars.push({ x: 19.98, logL: -1.5 }, { x: 20.03, logL: 0.5 });
+    const src = source('r', stars);
+    src.data.spec.set([...stars.slice(0, -2).map(() => 51), 63, 42]);
+    const [dim, bright] = [stars.length - 2, stars.length - 1];
+    const region = new FactionRegion(PARAMS.range, { targets: ['G'], singleOnly: false }, nodeKey, 20);
+    const balls: Ball[] = [region.firstBall({ x: 0, y: 0, z: 0 }), { x: 30, y: 0, z: 0, r: 20 }];
+    addBall(region, balls[0], [src]);
+    const p = region.placeOfStar('r', dim);
+    expect(region.placeOfStar('r', bright)).toBe(-1);
+    const patch = addBall(region, balls[1], [src]);
+    expect(region.placeOfStar('r', bright)).toBe(p);
+    expect(Array.from(patch.joined)).toEqual([p]);
+    expect(region.memberCount(p)).toBe(2);
+    // the brighter star gives the place its class (a G star to settle) and capacity; with single
+    // stars only it is no place to settle
+    const once = buildPlaces([src], { centre: balls[0], radius: 0, include: (d, i) => balls.some((b) => Math.hypot(d.positions[3 * i] - b.x, d.positions[3 * i + 1] - b.y, d.positions[3 * i + 2] - b.z) <= b.r), capacity: luminosity, nodeKey });
+    expect(region.count).toBe(once.count);
+    const q = once.starPlace.get('r')![bright];
+    expect(once.starPlace.get('r')![dim]).toBe(q);
+    expect(region.capacities[p]).toBe(once.capacities[q]);
+    expect(region.target[p]).toBe(1);
+    region.retarget({ targets: ['G'], singleOnly: true });
+    expect(region.target[p]).toBe(0);
+    // no link shorter than the pair's distance
+    for (let i = 0; i < region.links.count; i++) expect(region.links.length[i]).toBeGreaterThan(MERGE_DISTANCE);
+  });
+
+  it('takes its stars where they are at its own date, however the clock has moved them', () => {
+    const make = (dt: number) => {
+      const nodes = field([60, 60, 20], 4);
+      const r = rng(9);
+      for (const n of nodes) {
+        const d = n.data;
+        d.base = d.positions.slice();
+        d.vel = Float32Array.from({ length: 3 * d.count }, () => (r() - 0.5) * 2e-3);
+        moveTo(d, dt);
+      }
+      const region = new FactionRegion(PARAMS.range, def, nodeKey, 20);
+      addBall(region, region.firstBall({ x: 30, y: 30, z: 10 }), nodes);
+      addBall(region, { x: 45, y: 30, z: 10, r: 20 }, nodes);
+      return region;
+    };
+    const now = make(0);
+    const later = make(300);
+    expect(later.count).toBe(now.count);
+    expect(later.positions.subarray(0, 3 * later.count)).toEqual(now.positions.subarray(0, 3 * now.count));
+    expect(keyLinks(later.links, later.keys)).toEqual(keyLinks(now.links, now.keys));
   });
 });

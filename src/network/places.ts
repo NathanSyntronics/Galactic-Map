@@ -61,6 +61,12 @@ export interface PlaceOptions {
   to?: { x: number; y: number; z: number };
   /** Instead of the sphere (or corridor): the shown stars this accepts take part (a faction's region, see factions/region.ts). */
   include?: (data: NodeData, i: number) => boolean;
+  /**
+   * Years since the positions' epoch at which the places' positions are taken (a faction's region:
+   * a fixed date, see REGION_DT); by default where their nodes are drawn (movedTo). The sphere and
+   * corridor tests always use the drawn positions; `include` decides by its own.
+   */
+  dt?: number;
   capacity: CapacityRule;
   /** Stable number per node path, for the tie-break key of a star. */
   nodeKey: (path: string) => number;
@@ -222,9 +228,10 @@ export function* placeSteps(sources: PlaceSource[], opt: PlaceOptions): Generato
       // in double precision (the float32 positions are off by more than a close view far out)
       const d = sources[repSource[k]].data;
       const i = repIndex[k];
-      out[3 * k] = starCoord(d, 3 * i, d.movedTo);
-      out[3 * k + 1] = starCoord(d, 3 * i + 1, d.movedTo);
-      out[3 * k + 2] = starCoord(d, 3 * i + 2, d.movedTo);
+      const dt = opt.dt ?? d.movedTo;
+      out[3 * k] = starCoord(d, 3 * i, dt);
+      out[3 * k + 1] = starCoord(d, 3 * i + 1, dt);
+      out[3 * k + 2] = starCoord(d, 3 * i + 2, dt);
     }
     return out;
   };

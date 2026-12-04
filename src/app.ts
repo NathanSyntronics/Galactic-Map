@@ -111,7 +111,7 @@ import { FilterBox, type FilterAttribute, type FilterRow } from './ui/filter-box
 import { FactionBox, factionName, type FactionChange, type HomeStar } from './ui/faction-box';
 import { COLONY, FactionSim, FactionsSim, type FactionDef, type FactionEvent } from './factions/sim';
 import { readDefs, saveDefs } from './factions/world';
-import { FactionRegion, REGION_MAX_PLACES, type Ball } from './factions/region';
+import { FactionRegion, REGION_DT, REGION_MAX_PLACES, type Ball } from './factions/region';
 import { FactionLines } from './render/faction-lines';
 import { RouteBox, type RouteNames } from './ui/route-box';
 import { CLOCK_MAX_JD, CLOCK_MIN_JD, PlanetTimeControl, formatClockDate, yearOfJd } from './ui/time-control';
@@ -329,6 +329,9 @@ export class App {
   private factionDefs: FactionDef[] = readDefs();
   private readonly factionBox: FactionBox;
   private readonly factionLines = new FactionLines();
+  /** Ends of a faction's jump being drawn (drawFactionEvent). */
+  private readonly jumpFrom = new Vector3();
+  private readonly jumpTo = new Vector3();
   private factionRuns: FactionRun[] = [];
   private factionToken = 0;
   /** The factions' networks are computed one after the other. */
@@ -2954,9 +2957,11 @@ export class App {
     saveDefs(defs);
     if (change === 'world') this.rebuildFactions();
     else if (change === 'look' && this.factionRuns.length === Math.min(defs.length, MAX_FACTION_COLOURS)) {
-      // a new name or colour: the same simulations, drawn again (a grown region would be made anew)
+      // a new name or colour: the same simulations, drawn again (a grown region would be made anew),
+      // and the card of a selected star of theirs
       this.factionRuns.forEach((run, k) => (run.def = defs[k]));
       this.applyFactionColours();
+      this.factionCardKey = '';
       this.showFactions(true);
       this.factionStatusYear = NaN;
     } else this.resimulateFactions();
@@ -3062,11 +3067,12 @@ export class App {
       const i = root ? sunIndex(root) : -1;
       if (root && i >= 0) return { path: root.path, index: i, pos: new Vector3() };
     }
-    // where it was when the faction was made (the node of an unnamed star)
+    // where it was when the faction was made (the node of an unnamed star); its position at the
+    // regions' date, like the search index's (REGION_DT: the positions' epoch)
     if (hint) {
       const node = await this.reachNode(hint.path);
       const d = node ? (this.loader?.get(node.path) ?? (await this.waitForNode(node.path))) : null;
-      if (d) for (let i = 0; i < d.count; i++) if (designationOf(d, i) === designation) return { path: d.path, index: i, pos: this.starAt(d, i) };
+      if (d) for (let i = 0; i < d.count; i++) if (designationOf(d, i) === designation) return { path: d.path, index: i, pos: starPosition(d, i, REGION_DT, new Vector3()) };
     }
     if (!(await this.loadSearch())) return null;
     const tuple = this.searchIndex.find(designation);
@@ -3165,11 +3171,7 @@ export class App {
     if (!all || !sim || !run?.region || run.growing) return;
     const region = run.region;
     if (region.count >= REGION_MAX_PLACES || sim.edge < 0) {
-      run.full = region.count >= REGION_MAX_PLACES;
-      region.finish();
-      sim.finalRegion();
-      all.grown(i);
-      this.factionStatusYear = NaN;
+      this.stopGrowing(run, region.count >= REGION_MAX_PLACES);
       return;
     }
     run.growing = true;
@@ -3178,6 +3180,39 @@ export class App {
     run.loaded = 0;
     this.factionStatusYear = NaN;
     void this.loadFactionBall(run, this.factionToken);
+  }
+
+  /**
+   * A faction's region grows no more (it has its most places, or a ball could not be added): its
+   * simulation goes on in it as it is, its outer places searched like the others.
+   */
+  private stopGrowing(run: FactionRun, full: boolean): void {
+    const all = this.factionSims;
+    const sim = run.sim;
+    run.growing = false;
+    run.full = full;
+    run.region?.finish();
+    if (all && sim) {
+      // (with the places a failed ball may have left in the graph)
+      sim.extend();
+      sim.finalRegion();
+      all.grown(all.sims.indexOf(sim));
+    }
+    this.factionStatusYear = NaN;
+  }
+
+  /** A ball that could not be added (an error): the faction goes on without it, or has no network. */
+  private factionBallFailed(run: FactionRun, token: number): void {
+    if (token !== this.factionToken) return;
+    run.building = false;
+    run.ball = null;
+    run.nodes = [];
+    if (run.linked) {
+      this.stopGrowing(run, false);
+      return;
+    }
+    run.error = 'network';
+    this.startFactionSims();
   }
 
   /** Once a faction's ball is loaded: its places and links (one ball after the other, of all factions). */
@@ -3201,7 +3236,12 @@ export class App {
       // one ball after the other (each takes a few frames' time in one piece)
       const token = this.factionToken;
       run.building = true;
-      this.factionBuild = this.factionBuild.then(() => this.addFactionBall(run, token)).catch((err) => console.error('faction network failed', err));
+      this.factionBuild = this.factionBuild
+        .then(() => this.addFactionBall(run, token))
+        .catch((err) => {
+          console.error('faction network failed', err);
+          this.factionBallFailed(run, token);
+        });
     }
   }
 
@@ -3239,7 +3279,7 @@ export class App {
       sources.push(src);
       if (performance.now() - slice > FACTION_FRAME_MS && !(await pause())) return;
     }
-    const steps = placeSteps(sources, { centre: ball, radius: ball.r, include: region.include(ball), capacity: this.capacityRule(s), nodeKey: (path) => this.nodeKey(path) });
+    const steps = placeSteps(sources, { centre: ball, radius: ball.r, include: region.include(ball), dt: REGION_DT, capacity: this.capacityRule(s), nodeKey: (path) => this.nodeKey(path) });
     let step = steps.next();
     while (!step.done) {
       if (performance.now() - slice > FACTION_FRAME_MS && !(await pause())) return;
@@ -3253,22 +3293,14 @@ export class App {
     run.ball = null;
     run.nodes = [];
     this.factionStatusYear = NaN;
-    const all = this.factionSims;
-    const sim = run.sim;
     if (links.overflow) {
       // too many candidate pairs (very long jumps): no network, or the region stays as it was
-      if (!run.linked) {
-        run.error = 'network';
-        this.startFactionSims();
+      if (run.linked) {
+        this.stopGrowing(run, true);
         return;
       }
-      run.growing = false;
-      run.full = true;
-      region.finish();
-      if (all && sim) {
-        sim.finalRegion();
-        all.grown(all.sims.indexOf(sim));
-      }
+      run.error = 'network';
+      this.startFactionSims();
       return;
     }
     region.addLinks(patch, links);
@@ -3278,9 +3310,14 @@ export class App {
       return;
     }
     run.growing = false;
+    const all = this.factionSims;
+    const sim = run.sim;
     if (!all || !sim) return;
     sim.extend();
-    all.grown(all.sims.indexOf(sim), patch.from);
+    all.grown(all.sims.indexOf(sim), patch.from, patch.joined);
+    // (the ball takes the place its search reached deep inside: were it still outer, the search would
+    // ask for a ball there again and again)
+    if (region.outer[sim.edge]) this.stopGrowing(run, false);
   }
 
   /** Per frame: the factions simulated up to the year on the clock, drawn when their systems change. */
@@ -3376,10 +3413,10 @@ export class App {
       touched.add(path);
     });
     if (ev.from >= 0) {
-      const pos = region.positions;
-      const a = 3 * ev.from;
-      const b = 3 * ev.place;
-      this.factionLines.add(pos[a], pos[a + 1], pos[a + 2], pos[b], pos[b + 1], pos[b + 2], rgb, !colony);
+      // between the stars where they are drawn now (the region has them at its own date, REGION_DT)
+      const a = region.starAt(ev.from, this.drawDt, this.jumpFrom);
+      const b = region.starAt(ev.place, this.drawDt, this.jumpTo);
+      this.factionLines.add(a.x, a.y, a.z, b.x, b.y, b.z, rgb, !colony);
     }
   }
 
