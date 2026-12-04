@@ -1,14 +1,19 @@
 import { BufferAttribute, BufferGeometry, Group, Vector3 } from 'three';
+import type { MovingPoint } from '../data/motion';
 import { lineMaterial, segments } from './links';
 
-/** Draws the jumps by which the factions reached their systems (docs/FACTIONS.md). */
+/**
+ * Draws the jumps by which the factions reached their systems (docs/FACTIONS.md). Their ends move
+ * with their stars, as the stars do in the shader (setTime), so they meet them at any date.
+ */
 export class FactionLines {
   readonly group = new Group();
-  private readonly material = lineMaterial();
+  private readonly material = lineMaterial(true);
   private readonly lines = segments(this.material, -1);
   private readonly tmp = new Vector3();
-  /** Two vertices per jump, relative to the group's position; RGBA per vertex. */
+  /** Two vertices per jump, relative to the group's position, and their velocities; RGBA per vertex. */
   private pos = new Float32Array(0);
+  private vel = new Float32Array(0);
   private col = new Uint8Array(0);
   private count = 0;
   /** Jumps already in the geometry's buffers, and whether the buffers must be made anew. */
@@ -31,26 +36,35 @@ export class FactionLines {
     this.rebuild = true;
   }
 
-  /** One jump from (ax, ay, az) to (bx, by, bz) in a colour (RGB 0..255); a station's is fainter. Drawn after flush(). */
-  add(ax: number, ay: number, az: number, bx: number, by: number, bz: number, rgb: readonly number[], faint: boolean): void {
+  /** One jump from a to b in a colour (RGB 0..255); a station's is fainter. Drawn after flush(). */
+  add(a: MovingPoint, b: MovingPoint, rgb: readonly number[], faint: boolean): void {
     if (this.count * 6 >= this.pos.length) {
       const size = Math.max(1024, 2 * this.count);
       const pos = new Float32Array(size * 6);
       pos.set(this.pos.subarray(0, this.count * 6));
+      const vel = new Float32Array(size * 6);
+      vel.set(this.vel.subarray(0, this.count * 6));
       const col = new Uint8Array(size * 8);
       col.set(this.col.subarray(0, this.count * 8));
       this.pos = pos;
+      this.vel = vel;
       this.col = col;
       this.rebuild = true;
     }
     const o = this.group.position;
     const p = this.count * 6;
-    this.pos[p] = ax - o.x;
-    this.pos[p + 1] = ay - o.y;
-    this.pos[p + 2] = az - o.z;
-    this.pos[p + 3] = bx - o.x;
-    this.pos[p + 4] = by - o.y;
-    this.pos[p + 5] = bz - o.z;
+    this.pos[p] = a.x - o.x;
+    this.pos[p + 1] = a.y - o.y;
+    this.pos[p + 2] = a.z - o.z;
+    this.pos[p + 3] = b.x - o.x;
+    this.pos[p + 4] = b.y - o.y;
+    this.pos[p + 5] = b.z - o.z;
+    this.vel[p] = a.vx;
+    this.vel[p + 1] = a.vy;
+    this.vel[p + 2] = a.vz;
+    this.vel[p + 3] = b.vx;
+    this.vel[p + 4] = b.vy;
+    this.vel[p + 5] = b.vz;
     const c = this.count * 8;
     const alpha = faint ? 150 : 255;
     for (let v = 0; v < 2; v++) {
@@ -68,21 +82,26 @@ export class FactionLines {
       this.lines.geometry.dispose();
       const g = new BufferGeometry();
       g.setAttribute('position', new BufferAttribute(this.pos, 3));
+      g.setAttribute('aVel', new BufferAttribute(this.vel, 3));
       g.setAttribute('aColor', new BufferAttribute(this.col, 4, true));
       this.lines.geometry = g;
       this.rebuild = false;
     } else if (this.count > this.flushed) {
       const g = this.lines.geometry;
-      const pos = g.getAttribute('position') as BufferAttribute;
-      const col = g.getAttribute('aColor') as BufferAttribute;
-      pos.addUpdateRange(this.flushed * 6, (this.count - this.flushed) * 6);
-      pos.needsUpdate = true;
-      col.addUpdateRange(this.flushed * 8, (this.count - this.flushed) * 8);
-      col.needsUpdate = true;
+      for (const [name, size] of [['position', 6], ['aVel', 6], ['aColor', 8]] as const) {
+        const attr = g.getAttribute(name) as BufferAttribute;
+        attr.addUpdateRange(this.flushed * size, (this.count - this.flushed) * size);
+        attr.needsUpdate = true;
+      }
     }
     this.flushed = this.count;
     this.lines.geometry.setDrawRange(0, 2 * this.count);
     this.lines.visible = this.count > 0;
+  }
+
+  /** The date drawn, in years since the positions' epoch (as the stars' shader has it). */
+  setTime(dt: number): void {
+    this.material.uniforms.uDt.value = dt;
   }
 
   /** Per frame: the visible sphere (the lines fade at its edge like the stars). */

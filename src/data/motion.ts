@@ -25,6 +25,16 @@ export function worldVelocity(vx: number, vy: number, vz: number, scale = DEFAUL
   return [Math.fround(vx * k), Math.fround(vz * k), Math.fround(-vy * k) || 0];
 }
 
+/** Where a star is at the positions' epoch, and its world-frame velocity (ly/yr). */
+export interface MovingPoint {
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+}
+
 /** The parts of a star node that move. */
 export interface Moving {
   count: number;

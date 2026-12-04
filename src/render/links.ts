@@ -27,6 +27,23 @@ void main() {
 }
 `;
 
+// Lines whose ends move with their stars: stored where the stars are at the positions' epoch, moved
+// by their velocities (aVel, ly/yr) to the date drawn (uDt, years since the epoch), as the stars are.
+const movingVertexShader = /* glsl */ `
+attribute vec4 aColor;
+attribute vec3 aVel;
+uniform float uOpacity;
+uniform float uDt;
+varying vec4 vColor;
+varying vec3 vPos;
+void main() {
+  vColor = vec4(aColor.rgb, aColor.a * uOpacity);
+  vec3 p = position + aVel * uDt;
+  vPos = p;
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+}
+`;
+
 const fragmentShader = /* glsl */ `
 uniform vec3 uCentre;
 uniform float uRadius;
@@ -40,15 +57,17 @@ void main() {
 }
 `;
 
-export function lineMaterial(): ShaderMaterial {
+/** The lines' material; `moving`: their ends move with their stars (aVel, uDt). */
+export function lineMaterial(moving = false): ShaderMaterial {
   return new ShaderMaterial({
-    vertexShader,
+    vertexShader: moving ? movingVertexShader : vertexShader,
     fragmentShader,
     uniforms: {
       uCentre: { value: new Vector3() },
       uRadius: { value: 50 },
       uFade: { value: 0.85 },
       uOpacity: { value: 0.6 },
+      ...(moving ? { uDt: { value: 0 } } : {}),
     },
     transparent: true,
     depthTest: false,

@@ -6,14 +6,18 @@ Every round of changes that goes live raises the version by 0.01 (README, *Versi
 
 * A faction's region takes its stars where they were in 2016, the catalogue's epoch, not where the
   clock had moved them when the region grew: the same parameters now always give the same region
-  and history, however the clock was run. The jumps drawn between a faction's systems meet its
-  stars at any date (they were drawn where the stars stood when the region grew there).
+  and history, however the clock was run. The jumps drawn between a faction's systems move with
+  their stars, so they meet them at any date (they stayed where the stars stood when the region
+  grew there).
 * A system one faction holds is closed to the others by any of its stars, also when another
   faction's region has it by another star or gets some of its stars only as it grows; two factions
   could hold the same system before.
-* A star of a new ball closer than 0.1 ly to an older place (a close pair that the edge of an older
-  ball parted) joins it, as within one ball, instead of becoming a place of its own less than a
-  tenth of a light year away; the brighter star gives the place its class and capacity.
+* A star of a new ball joins an older place as within one ball, when it lies closer than 0.1 ly to
+  one of the place's stars (a close pair, or a chain of close stars, that the edge of an older ball
+  parted) or belongs to a multiple system one of whose stars the place has (also when that star
+  is not the place's own): it no longer becomes a place of its own less than a tenth of a light
+  year away, nor splits a system in two places. The place then takes its class and capacity from
+  all its stars, by the jump network's rule (also by an attribute).
 * A place a hair less deep inside the region than its margin no longer stays at the edge for good
   (its region grew there again and again with balls that added nothing), and a ball that cannot be
   added no longer stops the simulation of all factions: that region grows no more, and its faction

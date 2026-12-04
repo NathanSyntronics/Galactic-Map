@@ -6,7 +6,7 @@ import { TapDetector } from './controls/tap';
 import { AttributeStore, valueLabel, type ChangeKind } from './data/attributes';
 import { Flag, designationOf, setVelocityScale, spectralClassOf, type NodeData } from './data/format';
 import { hitSet, scanStars, sphereNodes, starMatcher, starsCsv, type FilterCriteria, type FilterHit } from './data/filter';
-import { DEFAULT_VELOCITY_SCALE, moveTo, starCoord, starPosition, yearsSinceEpoch } from './data/motion';
+import { DEFAULT_VELOCITY_SCALE, moveTo, starCoord, starPosition, yearsSinceEpoch, type MovingPoint } from './data/motion';
 import { decodeCsv } from './data/csv';
 import { NO_LOOKUP, csvNeedsLookup, exportCsv, importCsvAsync, type ImportReport, type StarResolver } from './data/importer';
 import { ECLIPTIC_NORTH, galacticToWorld, worldToGalactic } from './data/galactic';
@@ -330,8 +330,8 @@ export class App {
   private readonly factionBox: FactionBox;
   private readonly factionLines = new FactionLines();
   /** Ends of a faction's jump being drawn (drawFactionEvent). */
-  private readonly jumpFrom = new Vector3();
-  private readonly jumpTo = new Vector3();
+  private readonly jumpFrom: MovingPoint = { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0 };
+  private readonly jumpTo: MovingPoint = { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0 };
   private factionRuns: FactionRun[] = [];
   private factionToken = 0;
   /** The factions' networks are computed one after the other. */
@@ -1707,6 +1707,7 @@ export class App {
     const jd = this.planetJd();
     const dt = yearsSinceEpoch(jd);
     this.starfield.setTime(dt);
+    this.factionLines.setTime(dt);
     const prev = this.motionDt;
     const prevJd = this.motionJd;
     if (dt === prev) return;
@@ -3184,19 +3185,24 @@ export class App {
 
   /**
    * A faction's region grows no more (it has its most places, or a ball could not be added): its
-   * simulation goes on in it as it is, its outer places searched like the others.
+   * simulation goes on in it as it is, its outer places searched like the others. `recheck`: a
+   * ball failed after its places were added (new places, older ones with new stars), so every
+   * place is checked once for the other factions' systems.
    */
-  private stopGrowing(run: FactionRun, full: boolean): void {
+  private stopGrowing(run: FactionRun, full: boolean, recheck = false): void {
     const all = this.factionSims;
     const sim = run.sim;
     run.growing = false;
     run.full = full;
     run.region?.finish();
     if (all && sim) {
-      // (with the places a failed ball may have left in the graph)
-      sim.extend();
-      sim.finalRegion();
-      all.grown(all.sims.indexOf(sim));
+      try {
+        sim.extend();
+        sim.finalRegion();
+      } finally {
+        // (the other factions go on, whatever happened)
+        all.grown(all.sims.indexOf(sim), recheck ? 0 : undefined);
+      }
     }
     this.factionStatusYear = NaN;
   }
@@ -3208,7 +3214,7 @@ export class App {
     run.ball = null;
     run.nodes = [];
     if (run.linked) {
-      this.stopGrowing(run, false);
+      this.stopGrowing(run, false, true);
       return;
     }
     run.error = 'network';
@@ -3240,7 +3246,12 @@ export class App {
         .then(() => this.addFactionBall(run, token))
         .catch((err) => {
           console.error('faction network failed', err);
-          this.factionBallFailed(run, token);
+          // (never failing itself: the next ball's build would be skipped)
+          try {
+            this.factionBallFailed(run, token);
+          } catch (e) {
+            console.error('faction network failed', e);
+          }
         });
     }
   }
@@ -3257,6 +3268,7 @@ export class App {
     if (token !== this.factionToken || !region || !ball) return;
     const s = this.store.get();
     const plan = buildPlan(s, this.attrs);
+    const rule = this.capacityRule(s);
     let slice = performance.now();
     const pause = async (): Promise<boolean> => {
       await new Promise((r) => requestAnimationFrame(r));
@@ -3279,14 +3291,14 @@ export class App {
       sources.push(src);
       if (performance.now() - slice > FACTION_FRAME_MS && !(await pause())) return;
     }
-    const steps = placeSteps(sources, { centre: ball, radius: ball.r, include: region.include(ball), dt: REGION_DT, capacity: this.capacityRule(s), nodeKey: (path) => this.nodeKey(path) });
+    const steps = placeSteps(sources, { centre: ball, radius: ball.r, include: region.include(ball), dt: REGION_DT, capacity: rule, nodeKey: (path) => this.nodeKey(path) });
     let step = steps.next();
     while (!step.done) {
       if (performance.now() - slice > FACTION_FRAME_MS && !(await pause())) return;
       step = steps.next();
     }
     if (performance.now() - slice > FACTION_FRAME_MS && !(await pause())) return;
-    const patch = region.addPlaces(ball, step.value);
+    const patch = region.addPlaces(ball, step.value, rule);
     const links = await computeJumpLinksAsync(patch.input, { range: s.jumpRange, hub: s.jumpHub, kSun: s.jumpSun, connect: s.jumpConnect, maxCandidates: FACTION_MAX_PAIRS });
     if (token !== this.factionToken) return;
     run.building = false;
@@ -3294,9 +3306,10 @@ export class App {
     run.nodes = [];
     this.factionStatusYear = NaN;
     if (links.overflow) {
-      // too many candidate pairs (very long jumps): no network, or the region stays as it was
+      // too many candidate pairs (very long jumps): no network, or the region grows no more (the
+      // ball's new places stay without links, its stars that joined older places stay theirs)
       if (run.linked) {
-        this.stopGrowing(run, true);
+        this.stopGrowing(run, true, true);
         return;
       }
       run.error = 'network';
@@ -3413,10 +3426,8 @@ export class App {
       touched.add(path);
     });
     if (ev.from >= 0) {
-      // between the stars where they are drawn now (the region has them at its own date, REGION_DT)
-      const a = region.starAt(ev.from, this.drawDt, this.jumpFrom);
-      const b = region.starAt(ev.place, this.drawDt, this.jumpTo);
-      this.factionLines.add(a.x, a.y, a.z, b.x, b.y, b.z, rgb, !colony);
+      // between its stars, moving with them (the region has them at its own date, REGION_DT)
+      this.factionLines.add(region.starMotion(ev.from, this.jumpFrom), region.starMotion(ev.place, this.jumpTo), rgb, !colony);
     }
   }
 
@@ -3474,6 +3485,7 @@ export class App {
     this.factionLines.clear({ x: 0, y: 0, z: 0 });
     this.factionLines.flush();
     this.legend.setFactions(null);
+    this.factionCardCheck();
   }
 
   /** The faction of a star (for its card): its name and colour, colony or station, since when. */

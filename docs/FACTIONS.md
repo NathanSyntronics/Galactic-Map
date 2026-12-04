@@ -62,7 +62,7 @@ The region takes its stars where they were in 2016, the catalogue's epoch, not w
 moved them meanwhile: the same parameters always give the same region and history, whether the
 clock ran a year a second or jumped centuries ahead while the region grew (over the centuries a
 faction takes, its stars move by hundredths of a light year). The jumps are drawn between the stars
-where they are at the date shown.
+where they are at the date shown, and move with them as the clock runs.
 
 Each ball adds the places of its stars, and links are computed again only around it: among its new
 places and the outer places next to it, given the links these have to the rest (which use up links
@@ -70,10 +70,12 @@ per star) and the places the rest connects already (so that *connecting groups* 
 still missing). A place is outer until a ball holds it at least three jump ranges inside its edge,
 where stars beyond the edge can no longer change its links; the links of the other places never
 change again. A star of a new ball that belongs to an older place joins it instead of
-becoming a place of its own, as the stars of one ball are grouped: a member of its multiple system,
-or a star within 0.1 ly of it (a close pair that the edge of an older ball parted). The brightest
-star then gives the place its class and capacity; the place keeps its position, so that its links
-keep their lengths. The network made this way is, but for a few links at the balls' edges, the one
+becoming a place of its own, as the stars of one ball are grouped: a member of a multiple system
+one of whose stars the place has, or a star within 0.1 ly of one of its stars (a close pair, or a
+chain of close stars, that the edge of an older ball parted). The place then takes its class and
+capacity from all its stars, as one ball's place does (the class of its brightest star, the
+capacity by the jump network's rule), and keeps its position, so that its links keep their
+lengths. The network made this way is, but for a few links at the balls' edges, the one
 computed for the whole region at once: around the Sun in 2110 (17 balls, 73,500 places), 134,524 of
 its 134,530 links are the same, and every place within 60 ly has the same links.
 
@@ -87,9 +89,10 @@ the faction's systems, set its size, so the whole sphere had to be held for a fe
 
 A ball is loaded and linked while the map goes on (its places in pieces between frames, its links
 in a worker): about 0.05 s for a ball near the Sun on a desktop, a little more once the region is
-large (its links and the simulation's adjacency are copied once per ball). Should a ball fail (its
-stars cannot be loaded, or an error while its places or links are made), the region grows no more
-and the faction settles what is left within it, as in a full region. A full region needs about as
+large (its links and the simulation's adjacency are copied once per ball). Should a ball fail (an
+error while its places or links are made, or too many candidate pairs for its links; the stars of
+nodes that cannot be loaded are left out), the region grows no more and the faction settles what
+is left within it, as in a full region. A full region needs about as
 much memory as 1.26's 500 ly region: the page takes about 0.5 GB in all with one such faction. Two
 factions around the Sun and Arcturus fill their regions in 2149 and stop around 2157 with 58,000
 colonies together (nothing left within reach; 1.26: 52,000 within 500 ly), the page then taking
@@ -150,13 +153,17 @@ or station, and since when.
   final (`finish`, `finalRegion`); then `grown` closes the other factions' systems among the new
   places and the older places new stars joined, and the simulation goes on. Its history is the one
   it would have in the network it ends with, computed from the start (tests/js/factions.test.ts).
-  A ball that fails (an error while its places or links are made) ends the region's growth
-  (`stopGrowing` in `src/app.ts`): its edge is final, as if it were full, instead of the
-  simulation waiting for it forever.
+  A ball that fails (an error while its places or links are made, too many candidate pairs) ends
+  the region's growth (`stopGrowing` in `src/app.ts`): its edge is final, as if it were full,
+  instead of the simulation waiting for it forever, and every place is checked once more for the
+  other factions' systems (`grown(i, 0)`: the ball may have given older places new stars).
 * `src/factions/region.ts`: `FactionRegion`, the region: its balls (`growthBall`), places (only
-  added; a star of a system that has a place joins it, as does a star closer to one than
-  `MERGE_DISTANCE`: `closeTo`), stars and links, all taken at `REGION_DT` (the catalogue's
-  epoch); `starAt` gives a place's star where it is drawn. A ball's patch
+  added; a star of a system one of whose stars has a place joins it, as does a star closer than
+  `MERGE_DISTANCE` to one of a place's stars: `joinsOf`, which pairs the stars placeSteps pairs;
+  the place's class and capacity then come from all its stars, `capacityOf`), stars and links, all
+  taken at `REGION_DT` (the catalogue's epoch). `starMotion` gives a place's star at that epoch
+  and its velocity, with which the lines move in their shader as the stars do in theirs
+  (`FactionLines.setTime`). A ball's patch
   (`addPlaces`) lists the places linked again, the links they keep (`taken`) and the components
   of the rest (`component`, from a union-find of the links that never change and those between
   outer places); `computeJumpLinks` (`src/network/jumps.ts`) takes both, and `addLinks` puts the
