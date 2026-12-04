@@ -67,15 +67,15 @@ where they are at the date shown.
 Each ball adds the places of its stars, and links are computed again only around it: among its new
 places and the outer places next to it, given the links these have to the rest (which use up links
 per star) and the places the rest connects already (so that *connecting groups* adds only the links
-still missing). A place is outer until a ball holds it deeper than three jump ranges inside its
-edge, where stars beyond the edge can no longer change its links; the links of the other places
-never change again. A star of a new ball that belongs to an older place joins it instead of
+still missing). A place is outer until a ball holds it at least three jump ranges inside its edge,
+where stars beyond the edge can no longer change its links; the links of the other places never
+change again. A star of a new ball that belongs to an older place joins it instead of
 becoming a place of its own, as the stars of one ball are grouped: a member of its multiple system,
 or a star within 0.1 ly of it (a close pair that the edge of an older ball parted). The brightest
 star then gives the place its class and capacity; the place keeps its position, so that its links
 keep their lengths. The network made this way is, but for a few links at the balls' edges, the one
-computed for the whole region at once: around the Sun in 2110 (17 balls, 73,500 places), 134,512 of
-its 134,517 links are the same, and every place within 60 ly has the same links.
+computed for the whole region at once: around the Sun in 2110 (17 balls, 73,500 places), 134,524 of
+its 134,530 links are the same, and every place within 60 ly has the same links.
 
 A region holds at most 900,000 places, as many as 500 ly around the Sun: then it grows no more, its
 edge is final, and the faction settles what is left within it. The Solar Empire alone reaches that
@@ -90,9 +90,10 @@ in a worker): about 0.05 s for a ball near the Sun on a desktop, a little more o
 large (its links and the simulation's adjacency are copied once per ball). Should a ball fail (its
 stars cannot be loaded, or an error while its places or links are made), the region grows no more
 and the faction settles what is left within it, as in a full region. A full region needs about as
-much memory as 1.26's 500 ly region: the page takes about 0.5 GB in all with one such faction. Two factions around the Sun and Arcturus fill their regions in 2149 and stop around 2158
-with 60,000 colonies together (nothing left within reach; 1.26: 52,000 within 500 ly), the page
-then taking about 1 GB (1.26: 0.9 GB); a smaller *most colonies* keeps them smaller.
+much memory as 1.26's 500 ly region: the page takes about 0.5 GB in all with one such faction. Two
+factions around the Sun and Arcturus fill their regions in 2149 and stop around 2157 with 58,000
+colonies together (nothing left within reach; 1.26: 52,000 within 500 ly), the page then taking
+about 0.9 GB (1.26: 0.9 GB); a smaller *most colonies* keeps them smaller.
 
 The Solar Empire alone, with the default parameters (50,000 colonies at most):
 
@@ -134,11 +135,11 @@ or station, and since when.
   follow from a formula (the pool grows by the same income each year) instead of being simulated.
   A search for the next route that runs far through a large network pauses at the frame's
   deadline too and goes on in the next frame (`SEARCHING`), with the same result.
-* Memory (1.23, 1.27, 1.28): a place takes some 45 bytes in the region and each of its stars 12 (a list
-  in three typed arrays), and some 40 in the simulation, whose adjacency holds link numbers; a
-  system taken by one faction is found in the others' networks through their stars (`placeOf`)
-  instead of a map of all keys, and the jumps drawn go straight into a growing vertex buffer, of
-  which only the new part is uploaded.
+* Memory (1.23, 1.27, 1.28): a place takes some 45 bytes in the region and each of its stars 12
+  (a list in three typed arrays), and some 40 in the simulation, whose adjacency holds link
+  numbers; a system taken by one faction is found in the others' networks through their stars
+  (`placeOf`) instead of a map of all keys, and the jumps drawn go straight into a growing vertex
+  buffer, of which only the new part is uploaded.
 * `src/network/links-async.ts` and `links-worker.ts`: the faction's links computed in a worker;
   `placeSteps` (`src/network/places.ts`) groups the stars into places in steps between frames.
 * Growth (1.25–1.28): a faction whose search reaches an outer place of its region
@@ -159,7 +160,7 @@ or station, and since when.
   (`addPlaces`) lists the places linked again, the links they keep (`taken`) and the components
   of the rest (`component`, from a union-find of the links that never change and those between
   outer places); `computeJumpLinks` (`src/network/jumps.ts`) takes both, and `addLinks` puts the
-  result in. A place is outer (`outer`) until a ball holds it deeper than three jump ranges
+  result in. A place is outer (`outer`) until a ball holds it at least three jump ranges
   (`jumpMargin`) inside its edge, its depth computed in double precision.
 * `src/factions/world.ts`: the stored parameters (`localStorage`, `galactic-map:factions`).
 * `src/app.ts` (*factions*): loads each ball's nodes, adds its places and links, and runs the
