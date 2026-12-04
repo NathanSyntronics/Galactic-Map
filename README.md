@@ -582,3 +582,8 @@ workflow*). To enable it, set *Settings → Pages → Source* to *GitHub Actions
 * Any failing step stops the run before the deploy, so the site online stays as it was: a
   catalogue server that is down does not publish a map without its stars, planets or galaxies.
   The star data is checked against known stars (`galmap.verify`) before the deploy.
+* The galaxies are the exception: when one of their sources is down or refuses, the galaxies
+  published on the site stay (`python -m galmap.galaxies --keep-published <the site>/data/`, once
+  they are checked to have the build's file format), with a warning on the run's page, and the
+  rest of the new version goes online. HyperLEDA, which places the NED-D galaxies, has refused
+  requests from cloud servers (403) since 4 December 2026; a refusal is not asked again.

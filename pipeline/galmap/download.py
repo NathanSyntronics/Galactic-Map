@@ -23,6 +23,13 @@ def session() -> requests.Session:
     return s
 
 
+class SourceError(RuntimeError):
+    """A source answered, but not with what was asked for (a TAP error, a checksum mismatch)."""
+
+
+#: what a source that is down, overloaded or refusing raises once it has been asked often enough
+SOURCE_ERRORS = (requests.RequestException, SourceError)
+
 # a server that does not accept the connection within this time counts as down (and is asked again)
 CONNECT_TIMEOUT = 30.0
 # longest pause between two attempts
@@ -62,7 +69,7 @@ def fetch(
                     for chunk in r.iter_content(1 << 20):
                         fh.write(chunk)
             if sha256 is not None and _sha256(tmp) != sha256:
-                raise RuntimeError(f"checksum mismatch for {url}")
+                raise SourceError(f"checksum mismatch for {url}")
             tmp.replace(dest)
             return dest
         except (requests.RequestException, RuntimeError) as err:
@@ -74,9 +81,10 @@ def fetch(
     raise AssertionError("unreachable")
 
 
-def request(method: str, url: str, *, timeout: float = 600, retries: int = 10, **kw) -> requests.Response:
+def request(method: str, url: str, *, timeout: float = 600, retries: int = 10, no_retry: tuple[int, ...] = (), **kw) -> requests.Response:
     """An HTTP request that raises on an error status, tried again like fetch (about half an hour
-    of pauses in all) when the server is down, overloaded or the connection breaks."""
+    of pauses in all) when the server is down, overloaded or the connection breaks; an answer with
+    a status in `no_retry` (a refusal) is raised at once."""
     delay = 2.0
     for attempt in range(retries + 1):
         try:
@@ -84,7 +92,8 @@ def request(method: str, url: str, *, timeout: float = 600, retries: int = 10, *
             r.raise_for_status()
             return r
         except requests.RequestException as err:
-            if attempt == retries:
+            answer = getattr(err, "response", None)
+            if attempt == retries or (answer is not None and answer.status_code in no_retry):
                 raise
             log.warning("request to %s failed (%s), retrying in %.0f s", url, err, delay)
             time.sleep(delay)
@@ -127,7 +136,7 @@ def tap_sync(
             r.raise_for_status()
             text = r.content.decode("utf-8")
             if text.lstrip().startswith("<?xml") or "<VOTABLE" in text[:500]:
-                raise RuntimeError(f"TAP error: {text[:500]}")
+                raise SourceError(f"TAP error: {text[:500]}")
             return pd.read_csv(io.StringIO(text), dtype=str, keep_default_na=False)
         except (requests.RequestException, RuntimeError) as err:
             if attempt == retries:

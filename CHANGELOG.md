@@ -26,6 +26,10 @@ Every round of changes that goes live raises the version by 0.01 (README, *Versi
 * The Solar Empire alone now ends in 2161 with 49,865 colonies.
 * The data build asks the Gaia archive again, in halves, for a piece of a table that comes back
   short (the archive cut some off on 4 December, which stopped the build of 1.27).
+* When a source of the galaxies is down or refuses, the galaxies published so far stay and the
+  rest of a new version goes online; before, the whole version stayed offline. HyperLEDA, which
+  places the NED-D galaxies, has refused requests from cloud servers since 4 December (which
+  stopped the first build of 1.28), so the galaxies of 16 November stay for now.
 
 ## 1.27 (2026-12-03)
 

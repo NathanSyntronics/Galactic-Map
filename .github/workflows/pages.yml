@@ -59,7 +59,8 @@ jobs:
         run: python -m galmap.prefetch
 
       # Any step that fails stops the run before the deploy: the site online stays as it was
-      # (a source that is down must not publish a map without its planets or galaxies).
+      # (a source that is down must not publish a map without its planets or galaxies; the
+      # galaxies published stay instead, see below).
       # (octree buckets of 3 million stars: the same data, with a peak of about 7.5 GB instead of 10)
       - name: Build star data
         working-directory: pipeline
@@ -75,10 +76,12 @@ jobs:
         working-directory: pipeline
         run: python -m galmap.planets --data ../public/data
 
-      # Galaxies (docs/GALAXIES.md).
+      # Galaxies (docs/GALAXIES.md). When a source of them is down or refuses (HyperLEDA, which places
+      # the NED-D galaxies, has refused requests from cloud servers since 4 December 2026), the
+      # galaxies published on the site stay, with a warning on the run's page.
       - name: Build galaxy data
         working-directory: pipeline
-        run: python -m galmap.galaxies --out ../public/data
+        run: python -m galmap.galaxies --out ../public/data --keep-published "https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/data/"
 
       # The spacecraft leaving the Solar System (docs/PROBES.md).
       - name: Build probe data

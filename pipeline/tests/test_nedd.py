@@ -125,3 +125,29 @@ def test_nedd_replaces_a_distance_only_with_a_better_method():
     assert t.loc[1, "method"] == "Cep" and t.loc[1, "dm"] == pytest.approx(30.3)
     assert t.loc[2, "method"] == "FP" and t.loc[2, "dm"] == pytest.approx(34.0)
     assert t.loc[1, "flags"] & G.F_NEDD and t.loc[2, "flags"] & G.F_CF4
+
+
+def test_a_refusing_hyperleda_is_not_asked_again(monkeypatch):
+    # (HyperLEDA has refused requests from cloud servers with 403 since 4 December 2026)
+    import requests
+
+    from galmap import download
+
+    asked = []
+
+    class Refused:
+        status_code = 403
+
+        def raise_for_status(self):
+            raise requests.HTTPError("403 Client Error: Forbidden", response=self)
+
+    class Session:
+        def request(self, method, url, **kw):
+            asked.append(url)
+            return Refused()
+
+    monkeypatch.setattr(download, "session", lambda: Session())
+    monkeypatch.setattr(download.time, "sleep", lambda s: pytest.fail("HyperLEDA asked again"))
+    with pytest.raises(requests.HTTPError):
+        nedd._leda_batch(["NGC 0224"])
+    assert asked == [nedd.LEDA_URL]

@@ -82,3 +82,23 @@ def test_tap_queries_take_turns_with_a_mirror(monkeypatch):
     df = download.tap_sync("https://main.example/tap", "SELECT 1", mirrors=("https://mirror.example/tap",))
     assert df["n"].iloc[0] == "7"
     assert urls == ["https://main.example/tap/sync", "https://mirror.example/tap/sync"]
+
+
+class _Refusal(_Resp):
+    def raise_for_status(self):
+        raise requests.HTTPError(f"{self.status_code} Client Error", response=self)
+
+
+def test_a_refusal_is_raised_at_once(monkeypatch):
+    s = _ReqSession([_Refusal(403)])
+    pauses = []
+    monkeypatch.setattr(download, "session", lambda: s)
+    monkeypatch.setattr(download.time, "sleep", pauses.append)
+    with pytest.raises(requests.HTTPError):
+        download.request("POST", "https://example.org/x", no_retry=(403,))
+    assert s.calls == 1 and pauses == []
+    # other statuses are asked again as before
+    s = _ReqSession([_Refusal(503), _Resp(200, "ok")])
+    monkeypatch.setattr(download, "session", lambda: s)
+    assert download.request("POST", "https://example.org/x", no_retry=(403,)).content == b"ok"
+    assert pauses == [2]

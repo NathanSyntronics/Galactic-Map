@@ -9,6 +9,12 @@ Galaxies with only a redshift distance or only a position on the sky are not inc
 
     cd pipeline && python -m galmap.galaxies --out ../public/data
 
+With `--keep-published <URL>` (the website workflow passes the site's data directory) a source that
+is down or refuses does not stop the build: the galaxies published at that URL are written instead,
+unchanged, once they are checked to have this build's file format (`format`, `version`,
+`recordBytes`, the size of `galaxies.bin`). HyperLEDA has refused requests from cloud servers since
+4 December 2026, so the galaxies of 16 November 2026 stay online until it answers again.
+
 ### Sources
 
 | Catalogue | What | Galaxies |

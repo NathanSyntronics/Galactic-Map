@@ -138,7 +138,10 @@ def _leda_batch(names: list[str]) -> list[tuple[int, str, float, float, str, lis
     sql = "objname in (%s)" % ",".join("objname('%s')" % n.replace("'", "") for n in names)
     data = {"n": "meandata", "c": "o", "of": "1,leda,simbad", "nra": "l", "nakd": "1",
             "d": "pgc,objname,al2000,de2000," + ",".join(LEDA_FIELDS) + ",hl_names(pgc)", "sql": sql, "ob": "", "a": "csv"}
-    r = request("POST", LEDA_URL, data=data, timeout=300)
+    # (a refusal is raised at once, not asked again for half an hour: HyperLEDA has refused
+    # requests from cloud servers with 403 since 4 December 2026; the website then keeps the
+    # galaxies it has, see galaxies.main)
+    r = request("POST", LEDA_URL, data=data, timeout=300, no_retry=(403,))
     out = []
     for line in r.text.splitlines():
         if not line or line.startswith("#") or line.startswith("pgc"):

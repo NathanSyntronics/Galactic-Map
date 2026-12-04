@@ -26,6 +26,7 @@ import io
 import json
 import logging
 import math
+import os
 import re
 import struct
 from datetime import datetime, timezone
@@ -37,7 +38,7 @@ from scipy.spatial import cKDTree
 
 from .coords import A_G, LY_PER_PC, unit_vectors
 from . import nedd as nedd_mod
-from .download import CACHE_DIR, fetch, request, tap_sync
+from .download import CACHE_DIR, SOURCE_ERRORS, fetch, request, tap_sync
 
 log = logging.getLogger("galmap.galaxies")
 
@@ -91,6 +92,9 @@ SOURCES = [
 # record layout of galaxies.bin (little-endian), see docs/GALAXIES.md
 RECORD = struct.Struct("<4f3b3bBBhBBBBHI")
 assert RECORD.size == 36
+#: galaxies.json's format and its version (a new layout or meaning of the files is a new version)
+FORMAT = "galmap-galaxies"
+FORMAT_VERSION = 1
 
 # morphological classes
 SPIRAL, LENTICULAR, ELLIPTICAL, IRREGULAR, SPHEROIDAL, MILKY_WAY = range(6)
@@ -1084,8 +1088,8 @@ def write(g: pd.DataFrame, out: Path) -> dict:
             names.append(entry)
     (out / "galaxies.bin").write_bytes(bytes(buf))
     meta = {
-        "format": "galmap-galaxies",
-        "version": 1,
+        "format": FORMAT,
+        "version": FORMAT_VERSION,
         "generated": datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z"),
         "units": "ly",
         "frame": "galactic-heliocentric",
@@ -1125,13 +1129,46 @@ def build(out: Path, refresh: bool = False) -> dict:
     return write(wikipedia_names(galaxy_table(cf4, ungc, lvdb, xsc, labels, codes, wpos, nd), found), out)
 
 
-def main() -> None:
+def keep_published(base_url: str, out: Path) -> dict:
+    """The galaxies published at base_url (the site's data directory) written to out unchanged, once
+    they are checked to have this build's file format; their meta data is returned."""
+    base = base_url.rstrip("/") + "/"
+    raw = request("GET", base + "galaxies.json", timeout=300).content
+    meta = json.loads(raw)
+    if (meta.get("format"), meta.get("version"), meta.get("recordBytes"), meta.get("data")) != (FORMAT, FORMAT_VERSION, RECORD.size, "galaxies.bin"):
+        raise RuntimeError(f"the galaxies published at {base} have another format: {meta.get('format')} {meta.get('version')}, {meta.get('recordBytes')} bytes a record")
+    data = request("GET", base + "galaxies.bin", timeout=600).content
+    if len(data) != meta.get("count", -1) * RECORD.size:
+        raise RuntimeError(f"the galaxies published at {base}: {len(data):,} bytes for {meta.get('count')} records")
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "galaxies.bin").write_bytes(data)
+    (out / "galaxies.json").write_bytes(raw)
+    return meta
+
+
+def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--out", type=Path, default=Path(__file__).resolve().parents[2] / "public" / "data")
     ap.add_argument("--refresh", action="store_true", help="download the catalogues again")
-    args = ap.parse_args()
+    ap.add_argument(
+        "--keep-published",
+        metavar="URL",
+        help="when a source of the galaxies is down or refuses, keep the galaxies published at URL (the site's data directory) instead of failing",
+    )
+    args = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
-    build(args.out, args.refresh)
+    try:
+        build(args.out, args.refresh)
+    except SOURCE_ERRORS as err:
+        if not args.keep_published:
+            raise
+        meta = keep_published(args.keep_published, args.out)
+        msg = f"a source of the galaxies cannot be reached ({err}); the {meta['count']:,} galaxies published on {meta.get('generated', '?')} stay"
+        log.warning("galaxies: %s", msg)
+        if os.environ.get("GITHUB_ACTIONS") == "true":
+            # (an annotation on the run's summary page)
+            text = msg.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+            print(f"::warning title=Galaxies kept::{text}", flush=True)
 
 
 if __name__ == "__main__":
