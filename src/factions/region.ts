@@ -574,7 +574,13 @@ export class FactionRegion {
   /** It grows no more: the simulation searches its outer places like the others. */
   finish(): void {
     this.final = true;
-    this.graph.outer = undefined;
+    const g = this.graph;
+    g.outer = undefined;
+    // (a ball that failed after its places were added may have grown the arrays, and its stars
+    // joined older places: the simulation reads their targets from the new ones; the count stays,
+    // so the new places, which have no links, stay out of the graph)
+    g.keys = this.keys;
+    g.target = this.target;
   }
 
   /** The places a faction settles, for new parameters (targets, single stars only). */

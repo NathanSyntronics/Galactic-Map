@@ -145,18 +145,22 @@ or station, and since when.
   buffer, of which only the new part is uploaded.
 * `src/network/links-async.ts` and `links-worker.ts`: the faction's links computed in a worker;
   `placeSteps` (`src/network/places.ts`) groups the stars into places in steps between frames.
-* Growth (1.25–1.28): a faction whose search reaches an outer place of its region
+* Growth (1.25–1.29): a faction whose search reaches an outer place of its region
   (`FactionGraph.outer`) puts it back and returns `GROW` (the place: `FactionSim.edge`);
   `FactionsSim` waits (`growing`) until the app has added a ball beyond that place and the faction
   has followed (`FactionSim.extend`: places are only added and only links its search has not used
   change, so its systems, events, costs and search go on as they are), or until the region is
-  final (`finish`, `finalRegion`); then `grown` closes the other factions' systems among the new
-  places and the older places new stars joined, and the simulation goes on. Its history is the one
-  it would have in the network it ends with, computed from the start (tests/js/factions.test.ts).
-  A ball that fails (an error while its places or links are made, too many candidate pairs) ends
-  the region's growth (`stopGrowing` in `src/app.ts`): its edge is final, as if it were full,
-  instead of the simulation waiting for it forever, and every place is checked once more for the
-  other factions' systems (`grown(i, 0)`: the ball may have given older places new stars).
+  final (`finish`, `FactionsSim.stopGrowing`); then `grown` checks the new places and the older
+  places new stars joined: those another faction holds are closed to the faction, and its own
+  colonies and stations among them are closed to the others by their new stars (a system's star
+  that a ball brings later, e.g. from a node that could not be loaded at first); then the
+  simulation goes on. Its history is the one it would have in the network it ends with, computed
+  from the start (tests/js/factions.test.ts). A ball that fails (an error while its places or links
+  are made, too many candidate pairs) ends the region's growth (`stopGrowing` in `src/app.ts`, then
+  `FactionsSim.stopGrowing` with `recheck`): its edge is final, as if it were full, instead of the
+  simulation waiting for it forever; every place is checked once more (`grown(i, 0)`: the ball may
+  have given older places new stars), and the simulation reads the targets those stars give
+  (`FactionRegion.finish` hands over the region's arrays, which the ball may have grown).
 * `src/factions/region.ts`: `FactionRegion`, the region: its balls (`growthBall`), places (only
   added; a star of a system one of whose stars has a place joins it, as does a star closer than
   `MERGE_DISTANCE` to one of a place's stars: `joinsOf`, which pairs the stars placeSteps pairs;

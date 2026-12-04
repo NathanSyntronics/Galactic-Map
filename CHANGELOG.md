@@ -2,6 +2,16 @@
 
 Every round of changes that goes live raises the version by 0.01 (README, *Versions*).
 
+## 1.29 (2026-12-04)
+
+* A system one faction holds is now closed to the others also when its colony or station gets
+  another of the system's stars only with a later ball of its region (a star of a node that could
+  not be loaded at first): another faction that had that star in a place of its own could settle
+  it too.
+* After a ball of a faction's region failed, the faction settles by the targets the ball's stars
+  left: a single star that a close companion from that ball made a pair is no place to settle with
+  *only single stars*; the faction could read the targets from before the ball.
+
 ## 1.28 (2026-12-04)
 
 * A faction's region takes its stars where they were in 2016, the catalogue's epoch, not where the

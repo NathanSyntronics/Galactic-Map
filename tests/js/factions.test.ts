@@ -853,12 +853,87 @@ describe('faction regions', () => {
     // the region grows no more, as it is (the app's stopGrowing): only a check of every place
     // finds the G star in B's place
     regions[1].finish();
-    sims[1].extend();
-    sims[1].finalRegion();
-    all.grown(1);
+    all.stopGrowing(1);
     expect(sims[1].blocked[pb]).toBe(0);
-    all.grown(1, 0);
+    all.stopGrowing(1, true);
     expect(sims[1].blocked[pb]).toBe(1);
+  });
+
+  it('closes a system to the others once a colony gets another of its stars with a later ball', () => {
+    // a system of a G star at (5, 0.5) in node r and a K star at (5.3, 0.5) in node n1, a row of K
+    // stars every 2 ly. A (home at 0) settles the G star with a first ball that lacks n1 (a node
+    // that could not be loaded then); B's final region (home at 40, starting in 2100) has the K
+    // star but not the G star. A's next ball brings the K star to its colony
+    const row = source('r', [...Array.from({ length: 36 }, (_, k) => ({ x: -10 + 2 * k, logL: -0.5 })), { x: 5, y: 0.5, logL: 0.5, system: 7 }]);
+    const extra = source('n1', [{ x: 5.3, y: 0.5, logL: -1, system: 7 }]);
+    row.data.spec.fill(51);
+    row.data.spec[36] = 42;
+    extra.data.spec[0] = 51;
+    const defs: FactionDef[] = [
+      { ...def, id: 'a', targets: ['G'], singleOnly: false, incomeStep: 1, maxColonies: 5 },
+      { ...def, id: 'b', targets: ['K'], singleOnly: false, incomeStep: 1, startYear: 2100 },
+    ];
+    const a = new FactionRegion(PARAMS.range, defs[0], nodeKey, 20);
+    addBall(a, a.firstBall({ x: 0, y: 0, z: 0 }), [row]);
+    const b = new FactionRegion(PARAMS.range, defs[1], nodeKey, 20);
+    addBall(b, b.firstBall({ x: 25.2, y: 0, z: 0 }), [row, extra]);
+    b.finish();
+    const homeA = a.placeOfStar('r', 5);
+    const homeB = b.placeOfStar('r', 25);
+    const sims = [new FactionSim(a.graph, homeA, defs[0], EXP2), new FactionSim(b.graph, homeB, defs[1], EXP2)];
+    const all = new FactionsSim(sims);
+    all.advanceTo(2090);
+    const pA = a.placeOfStar('r', 36);
+    const qB = b.placeOfStar('n1', 0);
+    expect(sims[0].owned[pA]).toBe(COLONY);
+    expect(b.placeOfStar('r', 36)).toBe(-1);
+    expect(sims[1].blocked[qB]).toBe(0);
+    const patch = addBall(a, { x: 15, y: 0, z: 0, r: 20 }, [row, extra]);
+    expect(a.placeOfStar('n1', 0)).toBe(pA);
+    expect(Array.from(patch.joined)).toContain(pA);
+    sims[0].extend();
+    all.grown(0, patch.from, patch.joined);
+    // B's place of the K star is closed: the system is A's colony now
+    expect(sims[1].blocked[qB]).toBe(1);
+    a.finish();
+    all.stopGrowing(0);
+    all.advanceTo(2400);
+    expect(sims[1].owned[qB]).toBe(0);
+  });
+
+  it('settles by the targets a failed ball left, also when it grew the region\'s arrays', () => {
+    // a single G star at 19.98 ly at the edge of the first ball; an M dwarf at 20.03 ly beyond it
+    // makes it a pair (no place to settle with single stars only) with a second ball whose links
+    // never come; that ball also brings 1,300 more stars, so the region's arrays grow
+    const stars: Star[] = [];
+    for (let x = -10; x <= 18; x += 2) stars.push({ x, logL: -0.5 });
+    stars.push({ x: 19.98, logL: 0.5 }, { x: 20.03, logL: -1.5 });
+    for (let i = 0; i < 13; i++) for (let j = 0; j < 13; j++) for (let k = 0; k < 8; k++) stars.push({ x: 26 + 1.5 * i, y: -9 + 1.5 * j, z: -5 + 1.5 * k, logL: -0.5 });
+    const src = source('r', stars);
+    src.data.spec.fill(51);
+    const g = 15;
+    src.data.spec[g] = 42;
+    src.data.spec[g + 1] = 63;
+    const fdef: FactionDef = { ...def, targets: ['G'], singleOnly: true, incomeStep: 1 };
+    const region = new FactionRegion(PARAMS.range, fdef, nodeKey, 20);
+    addBall(region, region.firstBall({ x: 0, y: 0, z: 0 }), [src]);
+    const p = region.placeOfStar('r', g);
+    expect(region.target[p]).toBe(1);
+    const sim = new FactionSim(region.graph, region.placeOfStar('r', 5), fdef, EXP2);
+    const all = new FactionsSim([sim]);
+    const before = region.target;
+    const ball: Ball = { x: 30, y: 0, z: 0, r: 20 };
+    const batch = buildPlaces([src], { centre: ball, radius: ball.r, include: region.include(ball), dt: REGION_DT, capacity: luminosity, nodeKey });
+    const patch = region.addPlaces(ball, batch, luminosity);
+    expect(Array.from(patch.joined)).toEqual([p]);
+    expect(region.target).not.toBe(before);
+    expect(region.target[p]).toBe(0);
+    // the region grows no more (as the app's stopGrowing after a failed ball)
+    region.finish();
+    all.stopGrowing(0, true);
+    all.advanceTo(2400);
+    expect(sim.owned[p]).toBe(0);
+    expect(sim.colonies).toBe(1);
   });
 
   it('takes its stars where they are at its own date, however the clock has moved them', () => {

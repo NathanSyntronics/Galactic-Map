@@ -668,17 +668,38 @@ export class FactionsSim {
   /**
    * Faction i's graph grew by the places from `from` on, and its older places `changed` got stars
    * (a system's members, see FactionRegion.addPlaces), or it became final (FactionSim.extend,
-   * finalRegion): those another faction holds, by any of their stars, are closed to it, and the
-   * simulation goes on.
+   * finalRegion): those another faction holds, by any of their stars, are closed to it; those it
+   * holds itself are closed to the others by their new stars too; and the simulation goes on.
    */
   grown(i: number, from = this.sims[i].graph.count, changed: ArrayLike<number> = []): void {
     const s = this.sims[i];
     if (this.placeOf.length) {
       this.placeOf[i] = FactionsSim.lookup(s.graph);
-      for (let p = from; p < s.graph.count; p++) if (this.heldByOther(i, p)) s.block(p);
-      for (let k = 0; k < changed.length; k++) if (this.heldByOther(i, changed[k])) s.block(changed[k]);
+      const check = (p: number): void => {
+        if (s.owned[p]) this.taken(i, p);
+        else if (this.heldByOther(i, p)) s.block(p);
+      };
+      for (let p = from; p < s.graph.count; p++) check(p);
+      for (let k = 0; k < changed.length; k++) check(changed[k]);
     }
     if (this.growing === i) this.growing = null;
+  }
+
+  /**
+   * Faction i's region grows no more (it is full, or a ball could not be added): its simulation goes
+   * on in it as it is, its outer places searched like the others (FactionSim.extend, finalRegion).
+   * `recheck`: a ball failed after its places were added (new places, older ones with new stars),
+   * so every place is checked once, as grown does with a ball's places. The others go on whatever
+   * happens.
+   */
+  stopGrowing(i: number, recheck = false): void {
+    const s = this.sims[i];
+    try {
+      s.extend();
+      s.finalRegion();
+    } finally {
+      this.grown(i, recheck ? 0 : undefined);
+    }
   }
 
   /** Whether another faction holds a place of faction i (the place of one of its stars there). */

@@ -3195,15 +3195,7 @@ export class App {
     run.growing = false;
     run.full = full;
     run.region?.finish();
-    if (all && sim) {
-      try {
-        sim.extend();
-        sim.finalRegion();
-      } finally {
-        // (the other factions go on, whatever happened)
-        all.grown(all.sims.indexOf(sim), recheck ? 0 : undefined);
-      }
-    }
+    if (all && sim) all.stopGrowing(all.sims.indexOf(sim), recheck);
     this.factionStatusYear = NaN;
   }
 
