@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  LINK_RADIUS,
   LinkKind,
   capacityFromLogL,
   capacityFromPosition,
@@ -82,62 +83,104 @@ class Components {
   }
 }
 
-/** The specification written out plainly: sorted candidate list, greedy, nearest, Kruskal. */
+/**
+ * The specification written out plainly (docs/JUMP_NETWORK.md): preferences, two rounds of mutual
+ * choice, then relative-neighbourhood pairs joined unless connected near them (or, without
+ * connecting, the nearest candidate of a place without a first-round link).
+ */
 function reference(p: JumpPlaces, prm: JumpParams): string[] {
   const cand = bruteCandidates(p, prm.range);
-  const cap = Array.from(p.capacities);
+  const n = p.count;
+  const cap = Array.from(p.capacities, (c) => Math.max(0, Math.round(c) || 0));
   const kSun = Math.max(1, prm.kSun);
+  const w = (i: number) => (cap[i] > 0 ? Math.pow(kSun / cap[i], prm.hub) : 0);
   const placeCmp = (i: number, j: number): number => {
     const a = [...pos(p, i), p.keys?.[i] ?? 0], b = [...pos(p, j), p.keys?.[j] ?? 0];
     for (let c = 0; c < 4; c++) if (a[c] !== b[c]) return a[c] < b[c] ? -1 : 1;
     return 0;
   };
-  const ordered = ([i, j]: number[]) => (placeCmp(i, j) <= 0 ? [i, j] : [j, i]);
-  const pairCmp = (s: number[], t: number[]): number => {
-    const [a, b] = ordered(s), [c, d] = ordered(t);
-    return placeCmp(a, c) || placeCmp(b, d);
+  const ordered = (i: number, j: number) => (placeCmp(i, j) <= 0 ? [i, j] : [j, i]);
+  const before = (i: number, j: number, d: number, k: number, l: number, e: number): boolean => {
+    if (d !== e) return d < e;
+    const [a, b] = ordered(i, j), [c, f] = ordered(k, l);
+    return (placeCmp(a, c) || placeCmp(b, f)) < 0;
   };
-  const w = (i: number) => Math.pow(kSun / cap[i], prm.hub);
-  const cost = ([i, j, d]: number[]) => d * (w(i) * w(j));
-  const links: string[] = [];
-  const deg = new Array(p.count).fill(0);
-  const free = cap.slice();
-  const comps = new Components(p.count);
-  const add = (i: number, j: number, kind: number) => {
-    links.push(`${Math.min(i, j)}-${Math.max(i, j)}:${kind}`);
-    comps.union(i, j);
-  };
-  const step1 = cand.filter(([i, j]) => cap[i] > 0 && cap[j] > 0);
-  step1.sort((s, t) => cost(s) - cost(t) || s[2] - t[2] || pairCmp(s, t));
-  for (const [i, j] of step1) {
-    if (free[i] > 0 && free[j] > 0) {
-      free[i]--;
-      free[j]--;
-      deg[i]++;
-      deg[j]++;
-      add(i, j, LinkKind.CAPACITY);
-    }
-  }
-  const nearest = new Map<number, [number, number]>();
+  const key = (i: number, j: number) => `${Math.min(i, j)}-${Math.max(i, j)}`;
+  const nb: { q: number; d: number }[][] = Array.from({ length: n }, () => []);
+  const dist = new Map<string, number>();
   for (const [i, j, d] of cand) {
-    for (const [a, b] of [[i, j], [j, i]]) {
-      if (deg[a] > 0) continue;
-      const best = nearest.get(a);
-      if (!best || d < best[1] || (d === best[1] && placeCmp(b, best[0]) < 0)) nearest.set(a, [b, d]);
-    }
+    nb[i].push({ q: j, d });
+    nb[j].push({ q: i, d });
+    dist.set(key(i, j), d);
   }
-  const added = new Set<string>();
-  for (const [a, [b]] of nearest) {
-    const key = `${Math.min(a, b)}-${Math.max(a, b)}`;
-    if (added.has(key)) continue;
-    added.add(key);
-    add(a, b, LinkKind.ALONE);
+  const pref = nb.map((list) => list.slice().sort((x, y) => x.d * w(x.q) - y.d * w(y.q) || x.d - y.d || placeCmp(x.q, y.q)));
+  const links = new Map<string, number>();
+  const round = new Map<string, number>();
+  const deg = new Array(n).fill(0);
+  for (let t = 1; t <= 2; t++) {
+    const spare = cap.map((c, i) => c - deg[i]);
+    const chose = new Set<string>();
+    for (let i = 0; i < n; i++) {
+      let k = spare[i];
+      for (const { q } of pref[i]) {
+        if (k <= 0) break;
+        if (links.has(key(i, q)) || spare[q] <= 0) continue;
+        chose.add(`${i}>${q}`);
+        k--;
+      }
+    }
+    for (const [i, j] of cand) {
+      if (chose.has(`${i}>${j}`) && chose.has(`${j}>${i}`)) {
+        links.set(key(i, j), LinkKind.CAPACITY);
+        round.set(key(i, j), t);
+        deg[i]++;
+        deg[j]++;
+      }
+    }
   }
   if (prm.connect) {
-    const rest = cand.slice().sort((s, t) => s[2] - t[2] || pairCmp(s, t));
-    for (const [i, j] of rest) if (comps.find(i) !== comps.find(j)) add(i, j, LinkKind.CONNECT);
+    const added: string[] = [];
+    for (const [i, j, d] of cand) {
+      if (links.has(key(i, j))) continue;
+      // no place with pairs before this one to both its places
+      let rng = true;
+      for (const { q: x, d: dx } of nb[i]) {
+        const dy = dist.get(key(j, x));
+        if (x !== j && dy !== undefined && before(i, x, dx, i, j, d) && before(j, x, dy, i, j, d)) rng = false;
+      }
+      if (!rng) continue;
+      // a path within 1.5 ranges of the midpoint through first-round links and pairs before this one
+      const [a, b, c] = pos(p, i), [e, f, g] = pos(p, j);
+      const mid = [(a + e) / 2, (b + f) / 2, (c + g) / 2];
+      const r2 = (1.5 * prm.range) ** 2;
+      const inside = (x: number) => {
+        const [u, v, z] = pos(p, x);
+        return (u - mid[0]) ** 2 + (v - mid[1]) ** 2 + (z - mid[2]) ** 2 <= r2;
+      };
+      const seen = new Set([i]);
+      const queue = [i];
+      let found = false;
+      while (queue.length && !found) {
+        const x = queue.shift()!;
+        for (const { q: y, d: dy } of nb[x]) {
+          if (round.get(key(x, y)) !== 1 && !before(x, y, dy, i, j, d)) continue;
+          if (seen.has(y) || !inside(y)) continue;
+          if (y === j) found = true;
+          seen.add(y);
+          queue.push(y);
+        }
+      }
+      if (!found) added.push(key(i, j));
+    }
+    for (const k of added) links.set(k, LinkKind.CONNECT);
+  } else {
+    for (let i = 0; i < n; i++) {
+      if (!nb[i].length || nb[i].some(({ q }) => round.get(key(i, q)) === 1)) continue;
+      const near = nb[i].slice().sort((x, y) => x.d - y.d || placeCmp(x.q, y.q))[0].q;
+      if (!links.has(key(i, near))) links.set(key(i, near), LinkKind.ALONE);
+    }
   }
-  return links.sort();
+  return [...links].map(([k, kind]) => `${k}:${kind}`).sort();
 }
 
 function linkList(l: JumpLinks): [number, number, number][] {
@@ -152,6 +195,16 @@ function linkSet(l: JumpLinks, id: (i: number) => number = (i) => i): string[] {
       return `${p}-${q}:${k}`;
     })
     .sort();
+}
+
+/** Each place's links as a sorted string of partner (mapped through `id`) and kind. */
+function linksByPlace(l: JumpLinks, n: number, id: (i: number) => number = (i) => i): string[] {
+  const own: string[][] = Array.from({ length: n }, () => []);
+  for (const [a, b, k] of linkList(l)) {
+    own[a].push(`${id(b)}:${k}`);
+    own[b].push(`${id(a)}:${k}`);
+  }
+  return own.map((x) => x.sort().join(' '));
 }
 
 function shuffled(p: JumpPlaces, seed: number): { places: JumpPlaces; orig: number[] } {
@@ -228,15 +281,16 @@ describe('jump links', () => {
     expect(deg[p.count - 2]).toBe(1);
     expect(deg[p.count - 1]).toBe(0);
 
-    // same components as the range graph, with the fewest connection links
+    // same components as the range graph; at least as many connection links as the capacity links
+    // leave groups apart (more where groups are joined only far away)
     const range = new Components(p.count);
     for (const [i, j] of cand) range.union(i, j);
     const net = new Components(p.count);
-    const before = new Components(p.count);
+    const capacityOnly = new Components(p.count);
     let parts = p.count;
     for (const [a, b, k] of linkList(l)) {
       net.union(a, b);
-      if (k !== LinkKind.CONNECT && before.union(a, b)) parts--;
+      if (k !== LinkKind.CONNECT && capacityOnly.union(a, b)) parts--;
     }
     let rangeParts = p.count;
     const r2 = new Components(p.count);
@@ -244,7 +298,7 @@ describe('jump links', () => {
     for (const [i, j] of cand) expect(net.find(i)).toBe(net.find(j));
     for (let i = 0; i < p.count; i++)
       for (const j of [0, 300, p.count - 3]) expect(net.find(i) === net.find(j)).toBe(range.find(i) === range.find(j));
-    expect(linkList(l).filter(([, , k]) => k === LinkKind.CONNECT).length).toBe(parts - rangeParts);
+    expect(linkList(l).filter(([, , k]) => k === LinkKind.CONNECT).length).toBeGreaterThanOrEqual(parts - rangeParts);
     expect(parts - rangeParts).toBeGreaterThan(0);
   });
 
@@ -270,25 +324,35 @@ describe('jump links', () => {
     }
   });
 
-  it('adds no connection links when connecting is off and keeps the other links', () => {
+  it('adds no connection links when connecting is off, keeps the capacity links and leaves nobody alone', () => {
     const p = cloud(2);
     const on = computeJumpLinks(p, PARAMS);
     const off = computeJumpLinks(p, { ...PARAMS, connect: false });
     expect(linkList(off).some(([, , k]) => k === LinkKind.CONNECT)).toBe(false);
-    expect(linkSet(off)).toEqual(linkSet(on).filter((s) => !s.endsWith(`:${LinkKind.CONNECT}`)));
+    expect(linkList(on).some(([, , k]) => k === LinkKind.ALONE)).toBe(false);
+    const capacity = (l: JumpLinks) => linkSet(l).filter((x) => x.endsWith(`:${LinkKind.CAPACITY}`));
+    expect(capacity(off)).toEqual(capacity(on));
+    const deg = linkDegrees(off, p.count);
+    const hasCandidate = new Set(bruteCandidates(p, PARAMS.range).flatMap(([i, j]) => [i, j]));
+    for (let i = 0; i < p.count; i++) expect(deg[i] > 0).toBe(hasCandidate.has(i));
   });
 
-  it('follows the three steps on a small example', () => {
-    // A - C - B on a line, capacity 1 each: A-C wins the tie, B is left alone and joins C
+  it('follows the steps on a small example', () => {
+    // A - C - B on a line, capacity 1 each: C prefers A (the tie goes to the stable order), so A and C
+    // choose each other; B is left without a capacity link and joins C (connect, or nobody alone)
     const p = places([[0, 0, 0], [2, 0, 0], [1, 0, 0]], [1, 1, 1]);
     const l = computeJumpLinks(p, { range: 1.5, hub: 0, kSun: 7, connect: true });
-    expect(linkSet(l)).toEqual([`0-2:${LinkKind.CAPACITY}`, `1-2:${LinkKind.ALONE}`]);
-    // a chain of four: two pairs, joined by one connection link
+    expect(linkSet(l)).toEqual([`0-2:${LinkKind.CAPACITY}`, `1-2:${LinkKind.CONNECT}`]);
+    const alone = computeJumpLinks(p, { range: 1.5, hub: 0, kSun: 7, connect: false });
+    expect(linkSet(alone)).toEqual([`0-2:${LinkKind.CAPACITY}`, `1-2:${LinkKind.ALONE}`]);
+    // a chain of four: 0-1 choose each other in the first round, 2-3 in the second; the pair 1-2
+    // joins them (its places are connected near it by no first-round link)
     const chain = places([[0, 0, 0], [1, 0, 0], [2, 0, 0], [3, 0, 0]], [1, 1, 1, 1]);
     const c = computeJumpLinks(chain, { range: 1.5, hub: 0, kSun: 7, connect: true });
     expect(linkSet(c)).toEqual([`0-1:${LinkKind.CAPACITY}`, `1-2:${LinkKind.CONNECT}`, `2-3:${LinkKind.CAPACITY}`]);
+    // without connecting, 2 (no first-round link) takes its nearest candidate, 1 by the stable order
     const off = computeJumpLinks(chain, { range: 1.5, hub: 0, kSun: 7, connect: false });
-    expect(off.count).toBe(2);
+    expect(linkSet(off)).toEqual([`0-1:${LinkKind.CAPACITY}`, `1-2:${LinkKind.ALONE}`, `2-3:${LinkKind.CAPACITY}`]);
   });
 
   it('serves big places first with the hub preference', () => {
@@ -314,12 +378,41 @@ describe('jump links', () => {
     }
   });
 
+  it('gives every place at least LINK_RADIUS ranges inside a part of space the links of the whole', () => {
+    // (what the map, routes and faction regions rely on: the links never depend on what was computed)
+    const r = rng(17);
+    const xyz: number[][] = [];
+    const caps: number[] = [];
+    for (let i = 0; i < 6000; i++) {
+      xyz.push([r() * 70, r() * 70, r() * 70]);
+      caps.push(capacityFromLogL(-6 + 9 * r(), 2, 5, 9));
+    }
+    const all = places(xyz, caps);
+    for (const params of [{ ...PARAMS, range: 4 }, { ...PARAMS, range: 4, connect: false }, { ...PARAMS, range: 3, hub: 2 }]) {
+      const whole = linksByPlace(computeJumpLinks(all, params), all.count);
+      for (const c of [[35, 35, 35], [22, 40, 31], [45, 28, 50]]) {
+        const radius = 24;
+        const idx = xyz.map((p, i) => [i, Math.hypot(p[0] - c[0], p[1] - c[1], p[2] - c[2])]).filter(([, d]) => d <= radius);
+        const part = places(idx.map(([i]) => xyz[i]), idx.map(([i]) => caps[i]));
+        const own = linksByPlace(computeJumpLinks(part, params), part.count, (k) => idx[k][0]);
+        let deep = 0;
+        idx.forEach(([i, d], k) => {
+          if (radius - d < LINK_RADIUS * params.range) return;
+          deep++;
+          expect(own[k]).toBe(whole[i]);
+        });
+        expect(deep).toBeGreaterThan(5);
+      }
+    }
+  });
+
   it('breaks ties between coincident places by their keys', () => {
     const p = places([[1, 2, 3], [1, 2, 3], [1, 2, 3], [1, 2, 3]], [1, 1, 1, 1], [40, 10, 30, 20]);
     const l = computeJumpLinks(p, { range: 1, hub: 0, kSun: 7, connect: true });
-    // keys 10-20 and 30-40 by capacity, then 10-30 connects
-    expect(linkSet(l)).toEqual([`0-2:${LinkKind.CAPACITY}`, `1-2:${LinkKind.CONNECT}`, `1-3:${LinkKind.CAPACITY}`]);
-    expect(Array.from(l.length)).toEqual([0, 0, 0]);
+    // keys 10-20 choose each other first, 30-40 in the second round; the relative-neighbourhood
+    // pairs 10-30 and 10-40 join them (only first-round links count as connected near them)
+    expect(linkSet(l)).toEqual([`0-1:${LinkKind.CONNECT}`, `0-2:${LinkKind.CAPACITY}`, `1-2:${LinkKind.CONNECT}`, `1-3:${LinkKind.CAPACITY}`]);
+    expect(Array.from(l.length)).toEqual([0, 0, 0, 0]);
     for (const seed of [1, 2, 3]) {
       const s = shuffled(p, seed);
       expect(linkSet(computeJumpLinks(s.places, { range: 1, hub: 0, kSun: 7, connect: true }), (i) => s.orig[i])).toEqual(linkSet(l));

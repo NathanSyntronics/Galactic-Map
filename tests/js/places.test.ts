@@ -279,16 +279,20 @@ describe('network of places', () => {
     expect(after.places.count).toBe(before.places.count - 1);
   });
 
-  it('marks the links of a lonely pair as nobody-alone links when capacities are zero', () => {
+  it('links a lonely pair also when capacities are zero (connecting, or nobody alone without it)', () => {
     const a = source('r', [
       { x: 0, logL: -5 },
       { x: 4, logL: -5 },
       { x: 50, logL: -5 },
     ]);
-    const net = computeNetwork([a], netOptions({ capacity: { by: 'luminosity', faint: 0, sun: 7, bright: 12 } }));
+    const capacity = { by: 'luminosity', faint: 0, sun: 7, bright: 12 } as const;
+    const net = computeNetwork([a], netOptions({ capacity }));
     expect(net.links.count).toBe(1);
-    expect(net.links.kind[0]).toBe(LinkKind.ALONE);
+    expect(net.links.kind[0]).toBe(LinkKind.CONNECT);
     expect(linksOfStar(net, 'r', 2)?.links).toEqual([]);
+    const off = computeNetwork([a], netOptions({ capacity, connect: false }));
+    expect(off.links.count).toBe(1);
+    expect(off.links.kind[0]).toBe(LinkKind.ALONE);
   });
 });
 
@@ -298,20 +302,21 @@ describe('keeping a network while zooming', () => {
   const o = { x: 0, y: 0, z: 0 };
 
   it('serves a smaller radius until its region is 1.5 times the needed one', () => {
-    // computed at radius 160: region 160 + 27
-    const n = net(187);
+    // computed at radius 160: region 160 + 36 (the margin: four jump ranges)
+    const n = net(196);
     expect(networkServes(n, o, 160)).toBe(true);
     expect(networkServes(n, o, 120)).toBe(true);
-    // 187 > 1.5 * (97 + 27)
-    expect(networkServes(n, o, 97)).toBe(false);
+    expect(networkServes(n, o, 95)).toBe(true);
+    // 196 > 1.5 * (94 + 36)
+    expect(networkServes(n, o, 94)).toBe(false);
   });
 
   it('does not serve a larger radius, a moved centre or an incomplete network', () => {
-    expect(networkServes(net(47), o, 21)).toBe(false);
-    expect(networkServes(net(47), o, 20)).toBe(true);
-    expect(networkServes(net(187), { x: 30, y: 0, z: 0 }, 150)).toBe(false);
-    expect(networkServes(net(187, 'detail'), o, 120)).toBe(false);
-    expect(networkServes(net(187, 'places'), o, 120)).toBe(false);
+    expect(networkServes(net(56), o, 21)).toBe(false);
+    expect(networkServes(net(56), o, 20)).toBe(true);
+    expect(networkServes(net(196), { x: 30, y: 0, z: 0 }, 150)).toBe(false);
+    expect(networkServes(net(196, 'detail'), o, 120)).toBe(false);
+    expect(networkServes(net(196, 'places'), o, 120)).toBe(false);
     expect(networkServes(null, o, 20)).toBe(false);
   });
 });

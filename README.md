@@ -292,24 +292,27 @@ specified in [`docs/JUMP_NETWORK.md`](docs/JUMP_NETWORK.md):
   numeric attribute (yours or catalogue data) along the range of the attribute's colour scale;
   a higher value always gives more links, even when the colour scale is reversed.
 * **Which links.** All pairs within the range are candidates.
-  1. They are taken in order of the distance, weighted by `(kSun² / (k₁ · k₂))^h`, where `k₁` and
-     `k₂` are the two capacities and `h` is *prefer big stars*. A link is accepted while both
-     places still have free capacity. With `h > 0` big stars are served first.
-  2. A place that has a neighbour within range but no link gets one to its nearest neighbour.
-  3. *Connect everything in range* then adds the shortest links that join separate groups, so
-     that every star the range can connect is connected.
+  1. Each place orders them by the distance, weighted by `(kSun² / (k₁ · k₂))^h`, where `k₁` and
+     `k₂` are the two capacities and `h` is *prefer big stars*.
+  2. In two rounds of mutual choice each place picks as many of those it likes best as it has
+     capacity (in the second round among those with capacity left); a pair that both pick becomes
+     a link. With `h > 0` big stars are popular and become hubs.
+  3. *Connect everything in range* then adds short links between neighbours that are not yet
+     connected near each other, so that every star the range can connect is connected (without
+     it, a place without a first-round link gets one to its nearest neighbour).
 
-  The selection is deterministic: the same stars and settings give the same links, whatever
-  the order in which the data arrived.
+  The rule is local: a star's links depend only on the stars within four jump ranges of it, never
+  on the part of space computed or the order in which the data arrived, so the map, routes and
+  factions all have the same links (docs/JUMP_NETWORK.md).
 * **Region.** The network is computed from the stars within the visible radius plus a margin of
-  three jump ranges around the view centre, so links inside the visible sphere do not change
-  when the view moves. The stars of the margin are loaded only when all of them fit the detail
+  four jump ranges around the view centre, so every link inside the visible sphere is that of the
+  whole sky, wherever the view is. The stars of the margin are loaded only when all of them fit the detail
   level's point budget, so the network never thins out the stars in the visible sphere. More
   than 150,000 places or 1.5 million candidate pairs are not computed, and neither is a region
   whose stars do not all fit the detail level (the settings then ask for a smaller radius); with
-  the default detail level this allows radii up to about 230 ly. The default view (20 ly) takes
-  about 15 ms, 100 ly about 30 ms, 200 ly about 0.2 s; a slow computation waits until the view
-  rests. Zooming in computes nothing while the computed region still holds the one the view
+  the default detail level this allows radii up to about 225 ly. The default view (20 ly) takes
+  about 15 ms, 100 ly about 0.05–0.15 s, 200 ly about 0.25–0.35 s; a slow computation waits until
+  the view rests. Zooming in computes nothing while the computed region still holds the one the view
   needs, until it is 1.5 times as large; zooming out computes once the zoom pauses.
 * **Display.** Lines coloured by their length (or in the stars' colours, or one teal) end at the
   edge of the visible sphere, fading out like the stars, and get fainter when many stars are in

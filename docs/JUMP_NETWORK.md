@@ -44,39 +44,62 @@ This document is the specification the implementation follows.
 
 ## Which links
 
-Candidates are all pairs of places at most `jumpRange` apart (default 9 ly). The selection is
-deterministic: the same stars and settings always give the same links, whatever the order in
-which the data arrived.
+Candidates are all pairs of places at most `jumpRange` apart (default 9 ly). The rule is **local**:
+every link of a place depends only on the places within `LINK_RADIUS` = 4 jump ranges of it (36 ly
+by default), never on the part of space that was computed or on the order in which it was. The
+map, routes and the factions' regions compute the network for different parts of space; wherever
+these overlap deeply enough they show the same links, those of the whole sky. (Before 1.31 the
+capacity links were chosen greedily over the whole computed region, so a link could depend on stars
+far away through a chain of choices: a part of space and a larger one differed in a few links, some
+of them deep inside.)
 
-1. **Capacity links.** Candidates are sorted by the cost
-   `d · (kSun² / (k_a · k_b))^h`, where `d` is the distance, `k_a`, `k_b` are the capacities,
-   `kSun` is `jumpSun` (at least 1) and `h` is the hub preference (`jumpHub`, default 1; 0 = pure
-   distance). Ties are broken by distance, then by a stable key of the two places (their
-   coordinates). Going through the list, a candidate is accepted if both places still have a free
-   capacity. Each place ends with at most its capacity; big places (high capacity) are served first
-   when `h > 0`, so they reach their capacity before small neighbours fill up with each other.
-2. **Nobody alone.** A place that has a candidate but no link gets a link to its nearest
-   candidate, even if that partner is already full.
-3. **Connected** (`jumpConnect`, default on). The accepted links are merged into components
-   (union–find); the remaining candidates are then taken by increasing distance and accepted
-   whenever they join two different components (Kruskal). The network then connects every place
-   that the jump range connects at all, with as few extra links as possible.
+1. **Preferences.** Each place orders its candidates by the cost `d · (kSun² / (k_a · k_b))^h`,
+   where `d` is the distance, `k_a`, `k_b` are the capacities, `kSun` is `jumpSun` (at least 1)
+   and `h` is the hub preference (`jumpHub`, default 1; 0 = pure distance); ties by distance, then
+   by a stable order of the places (their coordinates, then their keys).
+2. **Capacity links: two rounds of mutual choice.** Each place chooses as many of the candidates it
+   likes best as its capacity; a pair that both choose becomes a link. Then each place with capacity
+   left chooses again, as many as it has left, among the candidates that have capacity left and are
+   not linked to it yet; again a pair that both choose becomes a link. No place gets more than its
+   capacity, and big places are popular when `h > 0`, so they become hubs. Around the Sun (a
+   faction region of 73,520 places) the capacity links fill 79 % of all capacity (the greedy
+   selection before 1.31 filled 83 %), and 97 % of the links are those the greedy selection chose.
+3. **Connected** (`jumpConnect`, default on). Pairs are ordered by length, then by their places in
+   the stable order. A pair is a *relative-neighbourhood pair* if no place has a pair before it to
+   each of its places; such pairs are short (every place's nearest neighbour is one). Every
+   relative-neighbourhood pair that is no link yet is added unless its places are connected near
+   it: by a path within 1.5 jump ranges of its midpoint through first-round capacity links and
+   candidate pairs before it. The network then connects every place that the jump range connects at
+   all (by induction over the pairs in their order: a pair that is no relative-neighbourhood pair has
+   two pairs before it that join its places), and every place with a candidate has a link. It adds
+   more links than the fewest that would do (around the Sun about 5,100 instead of about 560 among
+   134,000 links), as it cannot see whether two places are connected far away; each one is short.
+   **Nobody alone** (without connecting): a place without a first-round capacity link gets a link to
+   its nearest candidate (by distance, then the stable order), even if that partner is full.
 
 Links carry their kind (capacity, nobody alone, connection) so that tests and the display can tell
 them apart.
 
+Why four ranges: a place's preferences depend on its candidates (one range); a first-round link on
+both places' preferences (two); a place's capacity left after the first round on its first-round
+links (two); a second-round choice on the capacity left of its candidates (three); a second-round
+link on both places' choices (four). The relative-neighbourhood test looks within the pair (one); the
+path search stays within 1.5 ranges of the midpoint (two from either place) and uses the first-round
+links there (two more): four. Nobody alone: a place's first-round links (two), seen from its nearest
+candidate three. tests/js/jumps.test.ts checks it against a plain implementation of these rules and
+that every place at least four ranges inside a part of space has the links of the whole.
+
 ## Computation region
 
 * The network is computed from the loaded, shown stars within `R + M` of the view centre, where `R`
-  is the visible radius and `M = 3 · jumpRange` a margin. Measured with the real data: computing
-  the same region from two centres 0.3 `R` apart gives the same links inside both spheres
-  (`R` = 20, 50, 100 and 200 ly, several directions: no differing link except 1 of 2,063 at 50 ly
-  and 1 of 135,000 at 200 ly). It cannot be exactly 0 for every margin, because the connection
-  step is not local.
+  is the visible radius and `M = 4 · jumpRange` the margin (`LINK_RADIUS`, see above): every place
+  in the visible sphere then has exactly the links of the whole sky, whatever the view centre.
+  (With the greedy selection before 1.31 the margin was three ranges, and two centres 0.3 `R` apart
+  could differ in a link now and then, e.g. 1 of 2,063 at 50 ly.)
 * Drawn are all links of the region. Their opacity fades towards the edge of the visible sphere
   like the stars (smoothstep from `0.85 R` to `R`, per fragment, around the current view centre),
   so a link to a star outside the sphere ends at its edge and links outside it are not seen. The
-  view can therefore move by up to `M − jumpRange` (two ranges) between computations without
+  view can therefore move by up to `M − jumpRange` (three ranges) between computations without
   links missing at the leading edge of the sphere.
 * While the network is on, the level-of-detail selection uses the radius `R + M` instead of `R`
   (same point budget), so that the stars just outside the visible sphere are loaded too; they stay
@@ -89,9 +112,11 @@ them apart.
   the network on and off; always using `R + M` had cost up to 45 % of them.
 * If the region holds more than 150,000 places or 1.5 million candidate pairs, the network is not
   computed and the settings show a hint to reduce the radius. Measured in a browser (4-core
-  container, software rendering, with the earlier defaults: range 10 ly, 3 / 7 / 12 links):
-  20 ly about 15 ms, 100 ly 25–35 ms, 150 ly 65–95 ms, 200 ly (105,000 places) 150–200 ms,
-  occasionally up to 0.45 s. With the default detail level the limit is reached at about 230 ly.
+  container, software rendering, default settings, 1.31): 20 ly (1,700 places) 10–25 ms, 50 ly
+  (5,600) 30–55 ms, 100 ly (21,000) 50–160 ms, 150 ly (54,000) 0.13–0.23 s, 200 ly (108,000)
+  0.23–0.33 s, 215 ly (130,000) up to 0.45 s (the greedy selection before 1.31, with a margin of
+  three ranges, took about two thirds of that). With the default detail level the limit is reached
+  at about 225 ly.
   After such a result the level-of-detail selection goes back to `R` alone (the region's extra
   stars are of no use) until the network is switched on again, the jump range or the shown stars
   change, the radius drops below 90 % of the one that failed (not on every step of a zoom: each try

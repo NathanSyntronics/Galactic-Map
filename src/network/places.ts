@@ -9,7 +9,7 @@ import { NODE_KEY_SHIFT } from '../data/octree';
 import { starLogL } from '../render/starfield';
 import { scalePosition } from '../render/style';
 import { segmentDistance2 } from './capsule';
-import { capacityFromLogL, capacityFromPosition, closePairs, computeJumpLinks, linksOfPlace, type JumpLinks, type PlaceLink } from './jumps';
+import { LINK_RADIUS, capacityFromLogL, capacityFromPosition, closePairs, computeJumpLinks, linksOfPlace, type JumpLinks, type PlaceLink } from './jumps';
 
 /** Stars of one loaded octree node. */
 export interface PlaceSource {
@@ -103,9 +103,12 @@ export const MAX_PAIRS = 1_500_000;
 /** Places closer than this (light years, about 6,300 AU) are one place: binaries without a system id, duplicates. */
 export const MERGE_DISTANCE = 0.1;
 
-/** Margin around the visible sphere whose stars take part, so links inside it do not depend on the view. */
+/**
+ * Margin around the visible sphere whose stars take part: the links of every place inside it are
+ * then those of the whole sky (the rule is local, LINK_RADIUS), whatever the view.
+ */
 export function jumpMargin(range: number): number {
-  return 3 * range;
+  return LINK_RADIUS * range;
 }
 
 /**

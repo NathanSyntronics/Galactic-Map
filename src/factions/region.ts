@@ -1,9 +1,10 @@
 // A faction's region (docs/FACTIONS.md, "The region"): the jump network it grows in, made of balls.
 // The first ball lies around its home; when its search reaches a place near the region's edge, a
 // new ball is added beyond that place. Each ball adds the places of its stars, and links are
-// computed again only around it: the links of the places deep inside (farther than the margin from
-// the edge) never change again. So the simulation goes on where it was, and the region takes as
-// much memory as the faction's arms need, not a sphere around its home as large as its farthest arm.
+// computed again only around it: the links of the places deep inside (at least the margin from the
+// edge) are those of the whole sky (the link rule is local) and never change again. So the
+// simulation goes on where it was, the network is the one computed for the whole region at once,
+// and the region takes as much memory as the faction's arms need.
 import { CLASS_KEYS, classKeyOf, type ClassKey } from '../data/filter';
 import type { NodeData } from '../data/format';
 import { starCoord, type MovingPoint } from '../data/motion';
@@ -52,10 +53,16 @@ export interface RegionPatch {
   ball: Ball;
   /** Number of places before the ball (the new ones follow). */
   from: number;
-  /** The places whose links are computed (local index: position here): the new ones and the outer ones near the ball. */
+  /**
+   * The input's places (local index: position here): first those whose links are computed again
+   * (the outer ones near the ball, then the new ones: `own` of them), then every place within the
+   * margin of them, whose stars their links depend on (the rule is local, see jumpMargin).
+   */
   places: Int32Array;
-  /** Their input for computeJumpLinks: with the links they keep (taken) and their components. */
-  input: Required<Pick<JumpPlaces, 'count' | 'positions' | 'capacities' | 'keys' | 'taken' | 'component'>>;
+  /** How many of `places` have their links computed again; the links of the others stay. */
+  own: number;
+  /** The input for computeJumpLinks. */
+  input: Required<Pick<JumpPlaces, 'count' | 'positions' | 'capacities' | 'keys'>>;
   /** Places that the ball takes at least the margin deep: their links stay as they are from now on. */
   inner: Int32Array;
   /** Older places that got stars of the ball (members of their systems, close pairs). */
@@ -90,10 +97,11 @@ function classIndex(d: NodeData, i: number): number {
  * patch's links computed, then addLinks). Places are only added, so a place keeps its number.
  *
  * Which links change: a place is outer until a ball holds it at least the margin (jumpMargin) deep
- * inside its edge. A new ball computes the links among its new places and the outer places near it
- * again, given the links these have to the other places (taken) and the components of the rest of
- * the network; every other link stays. A place the search expanded was inner, so its links and the
- * costs found through them stay right.
+ * inside its edge. A new ball computes the links of its new places and of the outer places near it
+ * again, with all places within the margin of them (the rule is local: a place's links depend only
+ * on the places within LINK_RADIUS ranges), so they come out as for the whole region at once; every
+ * other link stays. An inner place's links are those of the whole sky, so they never change: a place
+ * the search expanded was inner, and the costs found through its links stay right.
  *
  * A star of a ball that belongs to an older place joins it, as placeSteps groups one ball's stars: a
  * member of a multiple system one of whose stars the place has, or a star closer than MERGE_DISTANCE
@@ -140,8 +148,6 @@ export class FactionRegion {
   readonly graph: FactionGraph;
   /** It grows no more (largest, or the faction is done): its outer places are searched like the others. */
   final = false;
-  /** Union-find of the links that never change (those of inner places). */
-  private parent = new Int32Array(0);
   private def: Pick<FactionDef, 'targets' | 'singleOnly'>;
   private want: Set<ClassKey>;
 
@@ -287,7 +293,6 @@ export class FactionRegion {
       this.inSystem[p] = 0;
       this.outer[p] = 1;
       this.memberHead[p] = -1;
-      this.parent[p] = p;
     }
     // their stars; every system among them has its place now (also one whose star is not the
     // place's: a member that a later ball brings joins it)
@@ -323,41 +328,21 @@ export class FactionRegion {
     }
     for (let p = from; p < this.count; p++) this.target[p] = this.targetOf(p);
 
-    // the patch: the outer places near the ball, then the new ones
-    const n = near.length + this.count - from;
-    const places = new Int32Array(n);
-    places.set(near);
-    for (let p = from; p < this.count; p++) places[near.length + p - from] = p;
-    const local = new Int32Array(this.count).fill(-1);
-    for (let k = 0; k < n; k++) local[places[k]] = k;
-    // the links they keep (to places outside the patch), and the components without the patch's own
-    // links: the union-find of the links that stay, with those between outer places joined on top
-    const taken = new Int32Array(n);
-    const over = new Int32Array(this.count).fill(-1);
-    const findOver = (x: number): number => {
-      let r = this.find(x);
-      while (over[r] >= 0) {
-        const q = over[r];
-        if (over[q] >= 0) over[r] = over[q];
-        r = over[r];
-      }
-      return r;
-    };
-    const L = this.links;
-    for (let i = 0; i < L.count; i++) {
-      const a = L.a[i], b = L.b[i];
-      const ka = local[a], kb = local[b];
-      if (ka >= 0 && kb >= 0) continue;
-      if (ka >= 0) taken[ka]++;
-      if (kb >= 0) taken[kb]++;
-      // (links of inner places are in the union-find already)
-      if (this.outer[a] && this.outer[b]) {
-        const ra = findOver(a), rb = findOver(b);
-        if (ra !== rb) over[ra > rb ? ra : rb] = ra > rb ? rb : ra;
-      }
+    // the patch: the outer places near the ball and the new ones, whose links are computed again (a
+    // place's links depend on the stars within the margin of it; the new stars lie within the ball,
+    // beyond the margin of every inner place), then the places within the margin of those, which
+    // their links depend on: all within ball.r + 2M of the ball's centre
+    const list: number[] = near.slice();
+    for (let p = from; p < this.count; p++) list.push(p);
+    const own = list.length;
+    const around2 = (ball.r + 2 * M) ** 2;
+    for (let p = 0; p < from; p++) {
+      if (inPatch[p]) continue;
+      const dx = pos[3 * p] - ball.x, dy = pos[3 * p + 1] - ball.y, dz = pos[3 * p + 2] - ball.z;
+      if (dx * dx + dy * dy + dz * dz <= around2) list.push(p);
     }
-    const component = new Float64Array(n);
-    for (let k = 0; k < n; k++) component[k] = findOver(places[k]);
+    const n = list.length;
+    const places = Int32Array.from(list);
     const positions = new Float64Array(3 * n);
     const capacities = new Int32Array(n);
     const keys = new Float64Array(n);
@@ -390,7 +375,7 @@ export class FactionRegion {
       if (depth >= M) inner.push(p);
     }
     this.balls.push(ball);
-    return { ball, from, places, input: { count: n, positions, capacities, keys, taken, component }, inner: Int32Array.from(inner), joined: Int32Array.from(joined) };
+    return { ball, from, places, own, input: { count: n, positions, capacities, keys }, inner: Int32Array.from(inner), joined: Int32Array.from(joined) };
   }
 
   /**
@@ -534,19 +519,23 @@ export class FactionRegion {
 
   /** The patch's links (computeJumpLinks of its input): the network and the graph complete again. */
   addLinks(patch: RegionPatch, links: Pick<JumpLinks, 'count' | 'a' | 'b' | 'length' | 'kind'>): void {
-    const inPatch = new Uint8Array(this.count);
-    for (const p of patch.places) inPatch[p] = 1;
+    // the links of the patch's own places are replaced by the computed ones; every other link stays
+    // (a computed link between two other places is of no use: their surroundings were not all there)
+    const own = new Uint8Array(this.count);
+    for (let k = 0; k < patch.own; k++) own[patch.places[k]] = 1;
     const L = this.links;
     let keep = 0;
-    for (let i = 0; i < L.count; i++) if (!(inPatch[L.a[i]] && inPatch[L.b[i]])) keep++;
-    const total = keep + links.count;
+    for (let i = 0; i < L.count; i++) if (!own[L.a[i]] && !own[L.b[i]]) keep++;
+    let add = 0;
+    for (let i = 0; i < links.count; i++) if (links.a[i] < patch.own || links.b[i] < patch.own) add++;
+    const total = keep + add;
     const a = new Uint32Array(total);
     const b = new Uint32Array(total);
     const length = new Float32Array(total);
     const kind = new Uint8Array(total);
     let m = 0;
     for (let i = 0; i < L.count; i++) {
-      if (inPatch[L.a[i]] && inPatch[L.b[i]]) continue;
+      if (own[L.a[i]] || own[L.b[i]]) continue;
       a[m] = L.a[i];
       b[m] = L.b[i];
       length[m] = L.length[i];
@@ -554,6 +543,7 @@ export class FactionRegion {
     }
     const P = patch.places;
     for (let i = 0; i < links.count; i++) {
+      if (links.a[i] >= patch.own && links.b[i] >= patch.own) continue;
       const p = P[links.a[i]], q = P[links.b[i]];
       a[m] = p < q ? p : q;
       b[m] = p < q ? q : p;
@@ -561,15 +551,11 @@ export class FactionRegion {
       kind[m++] = links.kind[i];
     }
     this.links = { count: total, a, b, length, kind };
-    // the places taken deep inside: their links stay from now on (into the union-find)
-    const fresh = new Uint8Array(this.count);
-    for (const p of patch.inner) {
-      fresh[p] = 1;
-      this.outer[p] = 0;
-    }
-    for (let i = 0; i < total; i++) if (fresh[a[i]] || fresh[b[i]]) this.union(a[i], b[i]);
+    // the places taken deep inside: their links stay from now on
+    for (const p of patch.inner) this.outer[p] = 0;
     this.publish();
   }
+
 
   /** It grows no more: the simulation searches its outer places like the others. */
   finish(): void {
@@ -681,7 +667,6 @@ export class FactionRegion {
     this.outer = grown(this.outer, size);
     this.target = grown(this.target, size);
     this.memberHead = grown(this.memberHead, size);
-    this.parent = grown(this.parent, size);
   }
 
   /** The graph shows the places and links as they are now. */
@@ -694,19 +679,5 @@ export class FactionRegion {
     g.count = this.count;
   }
 
-  private find(x: number): number {
-    const par = this.parent;
-    while (par[x] !== x) {
-      par[x] = par[par[x]];
-      x = par[x];
-    }
-    return x;
-  }
 
-  private union(a: number, b: number): void {
-    const ra = this.find(a), rb = this.find(b);
-    if (ra === rb) return;
-    if (ra < rb) this.parent[rb] = ra;
-    else this.parent[ra] = rb;
-  }
 }

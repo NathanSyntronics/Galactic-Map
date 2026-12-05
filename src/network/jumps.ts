@@ -5,11 +5,11 @@
 
 /** Why a link exists. */
 export const LinkKind = {
-  /** Step 1: both places had free capacity. */
+  /** Step 1: both places chose each other (rounds of mutual choice within their capacities). */
   CAPACITY: 0,
-  /** Step 2: a place without any link gets one to its nearest candidate. */
+  /** Without connect: a place without a first-round capacity link gets one to its nearest candidate. */
   ALONE: 1,
-  /** Step 3: joins two components (Kruskal). */
+  /** Step 2 (connect): a relative-neighbourhood pair whose places are not connected near it. */
   CONNECT: 2,
 } as const;
 export type LinkKind = (typeof LinkKind)[keyof typeof LinkKind];
@@ -43,13 +43,6 @@ export interface JumpPlaces {
   capacities: ArrayLike<number>;
   /** Optional tie-break key per place, compared after the coordinates (for coincident places). */
   keys?: ArrayLike<number>;
-  /**
-   * Links each place has already (a part of a larger network computed before, see
-   * factions/region.ts): they use up its capacity, and a place with one is not alone.
-   */
-  taken?: ArrayLike<number>;
-  /** Component of each place in the larger network: places of one component are already connected (step 3). */
-  component?: ArrayLike<number>;
 }
 
 export interface JumpParams {
@@ -263,105 +256,25 @@ export function closePairs(pos: ArrayLike<number>, n: number, distance: number):
 
 // ------------------------------------------------------------------ sorting
 
-/**
- * Sorts the pairs (u[i], v[i]) by a float32 key (>= 0, given as its bits), then sorts runs of
- * equal keys with the exact comparator. Rounding to float32 keeps the order, so the result is
- * the exact order of `cmp`.
- */
-function sortPairs(
-  key: Uint32Array,
-  u: Uint32Array,
-  v: Uint32Array,
-  cmp: (u1: number, v1: number, u2: number, v2: number) => number,
-): void {
-  const n = key.length;
-  if (n < 2) return;
-  // LSD radix sort, two passes of 16 bits; non-negative floats sort like their bit patterns
-  const lo = new Uint32Array(65536);
-  const hi = new Uint32Array(65536);
-  for (let i = 0; i < n; i++) {
-    const k = key[i];
-    lo[k & 0xffff]++;
-    hi[k >>> 16]++;
-  }
-  let sl = 0, sh = 0;
-  for (let b = 0; b < 65536; b++) {
-    const cl = lo[b], ch = hi[b];
-    lo[b] = sl;
-    hi[b] = sh;
-    sl += cl;
-    sh += ch;
-  }
-  const k2 = new Uint32Array(n);
-  const u2 = new Uint32Array(n);
-  const v2 = new Uint32Array(n);
-  for (let i = 0; i < n; i++) {
-    const k = key[i];
-    const p = lo[k & 0xffff]++;
-    k2[p] = k;
-    u2[p] = u[i];
-    v2[p] = v[i];
-  }
-  for (let i = 0; i < n; i++) {
-    const k = k2[i];
-    const p = hi[k >>> 16]++;
-    key[p] = k;
-    u[p] = u2[i];
-    v[p] = v2[i];
-  }
-  // exact order within runs of equal keys
-  let s = 0;
-  while (s < n) {
-    let e = s + 1;
-    while (e < n && key[e] === key[s]) e++;
-    if (e - s <= 16) {
-      // insertion sort in place; most runs are two pairs
-      for (let i = s + 1; i < e; i++) {
-        const pu = u[i], pv = v[i];
-        let j = i - 1;
-        while (j >= s && cmp(u[j], v[j], pu, pv) > 0) {
-          u[j + 1] = u[j];
-          v[j + 1] = v[j];
-          j--;
-        }
-        u[j + 1] = pu;
-        v[j + 1] = pv;
-      }
-    } else {
-      const run: number[] = [];
-      for (let i = s; i < e; i++) run.push(i);
-      run.sort((i, j) => cmp(u[i], v[i], u[j], v[j]));
-      const ru = run.map((i) => u[i]);
-      const rv = run.map((i) => v[i]);
-      u.set(ru, s);
-      v.set(rv, s);
-    }
-    s = e;
-  }
-}
-
-// ------------------------------------------------------------------ union-find
-
-function find(parent: Int32Array, i: number): number {
-  while (parent[i] !== i) {
-    parent[i] = parent[parent[i]];
-    i = parent[i];
-  }
-  return i;
-}
-
-/** Joins the components of a and b; false if they were one already. */
-function union(parent: Int32Array, size: Int32Array, a: number, b: number): boolean {
-  let ra = find(parent, a);
-  let rb = find(parent, b);
-  if (ra === rb) return false;
-  if (size[ra] < size[rb]) [ra, rb] = [rb, ra];
-  parent[rb] = ra;
-  size[ra] += size[rb];
-  return true;
-}
 
 // ------------------------------------------------------------------ network
+
+/** Rounds of mutual choice of the capacity links (each adds two jump ranges to LINK_RADIUS). */
+const CHOICE_ROUNDS = 2;
+/** The connect step looks for a path between a pair's places within this many jump ranges of its midpoint. */
+const CONNECT_AREA = 1.5;
+/**
+ * The rule is local: every link of a place depends only on the places within this many jump
+ * ranges of it, so a network computed for a part of space has the links of the whole sky for the
+ * places at least this far inside it, whatever was computed before or around it. A place's
+ * preferences depend on its candidates (1 range); a first-round link on both places' preferences
+ * (2); a place's capacity left after it on its links (2); a second-round choice on the capacity
+ * left of the candidates (3), a second-round link on both places' choices (4). The connect step:
+ * the RNG test looks within the pair (1); the path search stays within CONNECT_AREA of the
+ * midpoint (2 from either place) and uses first-round links there (2 more): 4. Nobody alone
+ * (without connect): a place's first-round links (2), from its nearest candidate's side 3.
+ */
+export const LINK_RADIUS = 4;
 
 /**
  * Links of the jump network (docs/JUMP_NETWORK.md, "Which links"). The time grows with the
@@ -383,7 +296,7 @@ export function computeJumpLinks(places: JumpPlaces, params: JumpParams): JumpLi
     const dx = px[u] - px[v], dy = py[u] - py[v], dz = pz[u] - pz[v];
     return Math.sqrt(dx * dx + dy * dy + dz * dz);
   };
-  // stable order of places (coordinates, then key) and of pairs, for ties
+  // stable order of places (coordinates, then key), for ties
   const placeCmp = (p: number, q: number): number => {
     if (p === q) return 0;
     if (px[p] !== px[q]) return px[p] < px[q] ? -1 : 1;
@@ -395,146 +308,174 @@ export function computeJumpLinks(places: JumpPlaces, params: JumpParams): JumpLi
     }
     return 0;
   };
-  const pairCmp = (u1: number, v1: number, u2: number, v2: number): number => {
+  // the order of pairs: by length, then by their places in the stable order (a total order, also
+  // for equal lengths)
+  const before = (u1: number, v1: number, d1: number, u2: number, v2: number, d2: number): boolean => {
+    if (d1 !== d2) return d1 < d2;
     if (placeCmp(u1, v1) > 0) [u1, v1] = [v1, u1];
     if (placeCmp(u2, v2) > 0) [u2, v2] = [v2, u2];
-    return placeCmp(u1, u2) || placeCmp(v1, v2);
+    return (placeCmp(u1, u2) || placeCmp(v1, v2)) < 0;
   };
 
-  // capacity (it sets the hub weight) and what is left of it for new links
+  // capacity (wanted links) and hub weight w = (kSun / capacity)^h of each place
+  const kSun = Number.isFinite(params.kSun) ? Math.max(1, params.kSun) : 1;
+  const h = Number.isFinite(params.hub) ? Math.max(0, params.hub) : 0;
   const cap = new Int32Array(n);
-  const left = new Int32Array(n);
-  const taken = places.taken;
-  let capSum = 0;
+  const w = new Float64Array(n);
   for (let u = 0; u < n; u++) {
     const k = Math.max(0, Math.round(places.capacities[place[u]]) || 0);
     cap[u] = k;
-    left[u] = taken ? Math.max(0, k - (taken[place[u]] || 0)) : k;
-    capSum += left[u];
+    w[u] = k > 0 ? Math.pow(kSun / k, h) : 0;
   }
-  const maxLinks = Math.floor(capSum / 2) + 2 * n;
-  const la = new Uint32Array(maxLinks);
-  const lb = new Uint32Array(maxLinks);
-  const lk = new Uint8Array(maxLinks);
+  const d = new Float64Array(m);
+  for (let j = 0; j < m; j++) d[j] = dist(cu[j], cv[j]);
+  const partner = (j: number, u: number): number => (cu[j] === u ? cv[j] : cu[j]);
+
+  // each place's candidate pairs, in its order of preference: the pair's cost d * w_u * w_v
+  // (w_u is the place's own, so: d * w of the partner), then the distance, then the partner's
+  // stable order
+  const start = new Int32Array(n + 1);
+  for (let j = 0; j < m; j++) {
+    start[cu[j] + 1]++;
+    start[cv[j] + 1]++;
+  }
+  for (let u = 0; u < n; u++) start[u + 1] += start[u];
+  const adj = new Int32Array(2 * m);
+  const next = start.slice(0, n);
+  for (let j = 0; j < m; j++) {
+    adj[next[cu[j]]++] = j;
+    adj[next[cv[j]]++] = j;
+  }
+  for (let u = 0; u < n; u++) {
+    for (let i = start[u] + 1, e = start[u + 1]; i < e; i++) {
+      const j = adj[i];
+      const pj = partner(j, u);
+      const cj = d[j] * w[pj];
+      let k = i - 1;
+      for (; k >= start[u]; k--) {
+        const q = adj[k];
+        const pq = partner(q, u);
+        const cq = d[q] * w[pq];
+        if (cq < cj || (cq === cj && (d[q] < d[j] || (d[q] === d[j] && placeCmp(pq, pj) < 0)))) break;
+        adj[k + 1] = q;
+      }
+      adj[k + 1] = j;
+    }
+  }
+
+  // links (each a candidate pair, at most once)
+  const la = new Uint32Array(m);
+  const lb = new Uint32Array(m);
+  const lk = new Uint8Array(m);
+  const linked = new Uint8Array(m);
   let count = 0;
-  const deg = new Int32Array(n);
-
-  // scratch for the sorts: float32 keys and the pairs
-  const keyF = new Float32Array(m);
-  const keyBits = new Uint32Array(keyF.buffer);
-  const su = new Uint32Array(m);
-  const sv = new Uint32Array(m);
-
-  // 1. capacity links by cost d * (kSun² / (ka kb))^h = d * w[a] * w[b]
-  const kSun = Number.isFinite(params.kSun) ? Math.max(1, params.kSun) : 1;
-  const h = Number.isFinite(params.hub) ? Math.max(0, params.hub) : 0;
-  const w = new Float64Array(n);
-  for (let u = 0; u < n; u++) w[u] = cap[u] > 0 ? Math.pow(kSun / cap[u], h) : 0;
-  let e = 0;
-  for (let j = 0; j < m; j++) {
-    const u = cu[j], v = cv[j];
-    const ww = w[u] * w[v];
-    if (ww === 0 || left[u] === 0 || left[v] === 0) continue;
-    keyF[e] = dist(u, v) * ww;
-    su[e] = u;
-    sv[e++] = v;
-  }
-  if (e > 0) {
-    const ku = su.subarray(0, e), kv = sv.subarray(0, e);
-    sortPairs(keyBits.subarray(0, e), ku, kv, (u1, v1, u2, v2) => {
-      const d1 = dist(u1, v1), d2 = dist(u2, v2);
-      const c1 = d1 * (w[u1] * w[v1]), c2 = d2 * (w[u2] * w[v2]);
-      if (c1 !== c2) return c1 < c2 ? -1 : 1;
-      if (d1 !== d2) return d1 < d2 ? -1 : 1;
-      return pairCmp(u1, v1, u2, v2);
-    });
-    const free = left.slice();
-    for (let i = 0; i < e; i++) {
-      const u = ku[i], v = kv[i];
-      if (free[u] > 0 && free[v] > 0) {
-        free[u]--;
-        free[v]--;
-        la[count] = u;
-        lb[count] = v;
-        lk[count++] = LinkKind.CAPACITY;
-      }
-    }
-  }
-  if (taken) for (let u = 0; u < n; u++) deg[u] = taken[place[u]] || 0;
-  for (let i = 0; i < count; i++) {
-    deg[la[i]]++;
-    deg[lb[i]]++;
-  }
-
-  // 2. nobody alone: every place without a link takes its nearest candidate (all at once)
-  const best = new Int32Array(n).fill(-1);
-  const bestD = new Float64Array(n).fill(Infinity);
-  const offer = (p: number, q: number, d: number): void => {
-    if (d < bestD[p] || (d === bestD[p] && placeCmp(q, best[p]) < 0)) {
-      best[p] = q;
-      bestD[p] = d;
-    }
+  const link = (j: number, kind: LinkKind): void => {
+    linked[j] = 1;
+    la[count] = cu[j];
+    lb[count] = cv[j];
+    lk[count++] = kind;
   };
-  for (let j = 0; j < m; j++) {
-    const u = cu[j], v = cv[j];
-    if (deg[u] !== 0 && deg[v] !== 0) continue;
-    const d = dist(u, v);
-    if (deg[u] === 0) offer(u, v, d);
-    if (deg[v] === 0) offer(v, u, d);
-  }
-  for (let p = 0; p < n; p++) {
-    const q = best[p];
-    if (deg[p] !== 0 || q < 0) continue;
-    if (deg[q] === 0 && best[q] === p && q < p) continue; // mutual, added from q
-    la[count] = p;
-    lb[count] = q;
-    lk[count++] = LinkKind.ALONE;
+
+  // 1. capacity links: rounds of mutual choice. Each place with capacity left chooses that many of
+  // the candidates it likes best among those with capacity left (and not linked to it yet); a pair
+  // both choose becomes a link. So no place gets more than its capacity.
+  const round = new Uint8Array(m);
+  const linkDeg = new Int32Array(n);
+  const spare = new Int32Array(n);
+  const choseU = new Uint8Array(m);
+  const choseV = new Uint8Array(m);
+  for (let t = 1; t <= CHOICE_ROUNDS; t++) {
+    for (let u = 0; u < n; u++) spare[u] = cap[u] - linkDeg[u];
+    choseU.fill(0);
+    choseV.fill(0);
+    for (let u = 0; u < n; u++) {
+      let k = spare[u];
+      for (let i = start[u], e = start[u + 1]; i < e && k > 0; i++) {
+        const j = adj[i];
+        if (round[j] || spare[partner(j, u)] <= 0) continue;
+        if (cu[j] === u) choseU[j] = 1;
+        else choseV[j] = 1;
+        k--;
+      }
+    }
+    for (let j = 0; j < m; j++) {
+      if (!choseU[j] || !choseV[j]) continue;
+      round[j] = t;
+      linkDeg[cu[j]]++;
+      linkDeg[cv[j]]++;
+      link(j, LinkKind.CAPACITY);
+    }
   }
 
-  // 3. connect components with the shortest remaining candidates (Kruskal)
   if (params.connect) {
-    const parent = new Int32Array(n);
-    const size = new Int32Array(n).fill(1);
-    for (let i = 0; i < n; i++) parent[i] = i;
-    let parts = n;
-    const component = places.component;
-    if (component) {
-      // (places of one component of the larger network are connected already)
-      const first = new Map<number, number>();
-      for (let u = 0; u < n; u++) {
-        const c = component[place[u]];
-        const f = first.get(c);
-        if (f === undefined) first.set(c, u);
-        else if (union(parent, size, f, u)) parts--;
+    // 2. connect: every relative-neighbourhood pair (no place with two pairs before it, one to
+    // each of its places, in the order of pairs) that is no link yet is added unless its places
+    // are connected near it: by a path within CONNECT_AREA ranges of its midpoint through
+    // first-round capacity links and candidate pairs before it. By induction over the pairs in
+    // their order every candidate pair's places end up connected (a pair that is no RNG pair has
+    // two pairs before it that join its places), so the network connects what the range connects;
+    // a place without links gets its nearest neighbour.
+    const r2 = (CONNECT_AREA * params.range) ** 2;
+    const stamp = new Int32Array(n).fill(-1);
+    const queue = new Int32Array(n);
+    for (let j = 0; j < m; j++) {
+      if (linked[j]) continue;
+      const u = cu[j], v = cv[j], dj = d[j];
+      // (the place with fewer candidates is searched for one closer to both)
+      const a = start[u + 1] - start[u] <= start[v + 1] - start[v] ? u : v;
+      const b = a === u ? v : u;
+      let rng = true;
+      const near2 = dj * dj * (1 + 1e-9);
+      for (let i = start[a], e = start[a + 1]; i < e && rng; i++) {
+        const q = adj[i];
+        const dq = d[q];
+        if (dq > dj) continue;
+        const x = partner(q, a);
+        if (x === b || (dq === dj && !before(a, x, dq, u, v, dj))) continue;
+        // (the pair b-x: rejected by its squared length first, which is safe with the margin)
+        const ex = px[b] - px[x], ey = py[b] - py[x], ez = pz[b] - pz[x];
+        const s2 = ex * ex + ey * ey + ez * ez;
+        if (s2 > near2) continue;
+        const dbx = Math.sqrt(s2);
+        if (dbx < dj || (dbx === dj && before(b, x, dbx, u, v, dj))) rng = false;
       }
+      if (!rng) continue;
+      const mx = (px[u] + px[v]) / 2, my = (py[u] + py[v]) / 2, mz = (pz[u] + pz[v]) / 2;
+      let head = 0, tail = 0;
+      let found = false;
+      queue[tail++] = u;
+      stamp[u] = j;
+      while (head < tail && !found) {
+        const x = queue[head++];
+        for (let i = start[x], e = start[x + 1]; i < e; i++) {
+          const q = adj[i];
+          if (round[q] !== 1 && !(d[q] < dj || (d[q] === dj && before(cu[q], cv[q], d[q], u, v, dj)))) continue;
+          const y = partner(q, x);
+          if (stamp[y] === j) continue;
+          const dx = px[y] - mx, dy = py[y] - my, dz = pz[y] - mz;
+          if (dx * dx + dy * dy + dz * dz > r2) continue;
+          if (y === v) {
+            found = true;
+            break;
+          }
+          stamp[y] = j;
+          queue[tail++] = y;
+        }
+      }
+      if (!found) link(j, LinkKind.CONNECT);
     }
-    for (let i = 0; i < count; i++) if (union(parent, size, la[i], lb[i])) parts--;
-    e = 0;
-    if (parts > 1) {
-      const comp = new Int32Array(n);
-      for (let u = 0; u < n; u++) comp[u] = find(parent, u);
-      for (let j = 0; j < m; j++) {
-        const u = cu[j], v = cv[j];
-        if (comp[u] === comp[v]) continue;
-        keyF[e] = dist(u, v);
-        su[e] = u;
-        sv[e++] = v;
+  } else {
+    // 2'. nobody alone: a place without a first-round capacity link takes its nearest candidate
+    const firstRound = new Uint8Array(n);
+    for (let j = 0; j < m; j++) if (round[j] === 1) firstRound[cu[j]] = firstRound[cv[j]] = 1;
+    for (let u = 0; u < n; u++) {
+      if (firstRound[u] || start[u] === start[u + 1]) continue;
+      let best = -1;
+      for (let i = start[u], e = start[u + 1]; i < e; i++) {
+        const q = adj[i];
+        if (best < 0 || d[q] < d[best] || (d[q] === d[best] && placeCmp(partner(q, u), partner(best, u)) < 0)) best = q;
       }
-    }
-    if (e > 0) {
-      const ku = su.subarray(0, e), kv = sv.subarray(0, e);
-      sortPairs(keyBits.subarray(0, e), ku, kv, (u1, v1, u2, v2) => {
-        const d1 = dist(u1, v1), d2 = dist(u2, v2);
-        return d1 !== d2 ? (d1 < d2 ? -1 : 1) : pairCmp(u1, v1, u2, v2);
-      });
-      for (let i = 0; i < e && parts > 1; i++) {
-        const u = ku[i], v = kv[i];
-        if (!union(parent, size, u, v)) continue;
-        parts--;
-        la[count] = u;
-        lb[count] = v;
-        lk[count++] = LinkKind.CONNECT;
-      }
+      if (!linked[best]) link(best, LinkKind.ALONE);
     }
   }
 

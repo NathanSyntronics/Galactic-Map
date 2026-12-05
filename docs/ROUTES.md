@@ -59,8 +59,9 @@ around the straight line from start to destination:
 * **Search corridor:** the places within distance `w` of the segment start–destination take
   part in the path search. `w` starts at `2 · jumpRange`.
 * **Network corridor:** the network itself is computed from the shown stars within
-  `w + 3 · jumpRange` of the segment, the same margin the view network uses. Links between places
-  of the search corridor are then the same as in the network drawn around the view centre.
+  `w + 4 · jumpRange` of the segment, the same margin the view network uses (the link rule is
+  local, docs/JUMP_NETWORK.md). Links between places of the search corridor are then exactly those
+  of the whole sky, the same as in the network drawn around the view centre.
 * **Widening:** if there is no path inside the search corridor, `w` is doubled and the search
   repeated, up to `w = 128 ly`. If there is still no path, the route box says that the destination
   cannot be reached with this jump range (and suggests a larger range); it names the place where

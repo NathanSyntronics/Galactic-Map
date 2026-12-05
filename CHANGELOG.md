@@ -2,6 +2,29 @@
 
 Every round of changes that goes live raises the version by 0.01 (README, *Versions*).
 
+## 1.31 (2026-12-05)
+
+* The jump network's links depend only on the stars and the link settings, never on the part of
+  space computed or the order in which it was: a star's links depend only on the stars within four
+  jump ranges of it (docs/JUMP_NETWORK.md, "Which links"). The map, routes and the factions'
+  regions have the same links wherever they overlap, and a faction's region grown ball by ball
+  has exactly the network computed for it at once (around the Sun in 2110 all 186,283 links; before,
+  a few differed, some of them deep inside the region).
+  * The capacity links are chosen in two rounds of mutual choice (each star picks the partners it
+    likes best, by the same weighted distance as before; a pair that both pick becomes a link)
+    instead of greedily over the whole region. 97 % of the links are the ones chosen before, and
+    there are about as many in all.
+  * *Connect everything in range* adds short links between neighbours that are not yet connected
+    near each other (around the Sun about 5,100 of 134,000 links, where the fewest possible, about
+    560, joined the groups before); without it, a star without a first-round link gets one to its
+    nearest neighbour.
+  * The margin computed around the visible sphere and around a route grows from three to four jump
+    ranges, and a faction's balls from 104 to 122 ly (so there are fewer of them). The map's network
+    takes about half as long again (100 ly: 0.05–0.15 s; up to about 225 ly).
+* The Solar Empire now has 320 colonies in 2100 and reaches its most colonies, 50,000, in 2162
+  (before: 353, and it ended in 2161 with 49,865); with exponential jump costs its first jumps lead
+  to Barnard's Star and Ross 154, and it ends in 2402.
+
 ## 1.30 (2026-12-05)
 
 * HyperLEDA's answers for the NED-D galaxies (their positions, PGC numbers, sizes and types) are

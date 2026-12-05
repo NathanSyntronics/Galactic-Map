@@ -37,7 +37,7 @@ export async function computeJumpLinksAsync(places: JumpPlaces, params: JumpPara
     // (the arrays are copied: the caller keeps its own)
     const job = {
       id,
-      places: { count: places.count, positions: places.positions, capacities: places.capacities, keys: places.keys, taken: places.taken, component: places.component },
+      places: { count: places.count, positions: places.positions, capacities: places.capacities, keys: places.keys },
       params,
     };
     const links = await new Promise<JumpLinks | null>((resolve) => {
