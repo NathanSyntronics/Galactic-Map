@@ -1,6 +1,7 @@
 // computeJumpLinks in a worker, so that the map goes on while a large network is computed; on the
 // main thread where workers are unavailable (or the worker failed). The result is the same.
 import { computeJumpLinks, type JumpLinks, type JumpParams, type JumpPlaces } from './jumps';
+import { buildPlaces, linkInput, networkFrom, type JumpNetwork, type NetworkOptions, type PlaceSource } from './places';
 
 let worker: Worker | null | undefined;
 let nextId = 0;
@@ -52,4 +53,14 @@ export async function computeJumpLinksAsync(places: JumpPlaces, params: JumpPara
     if (links) return links;
   }
   return computeJumpLinks(places, params);
+}
+
+/**
+ * computeNetwork with the links computed in a worker: the stars are grouped into places here (that
+ * needs their data), the links, most of the work, off the main thread. The result is the same.
+ */
+export async function computeNetworkAsync(sources: PlaceSource[], opt: NetworkOptions): Promise<JumpNetwork> {
+  const places = buildPlaces(sources, opt);
+  if (places.overflow) return networkFrom(places, opt, null);
+  return networkFrom(places, opt, await computeJumpLinksAsync(...linkInput(places, opt)));
 }

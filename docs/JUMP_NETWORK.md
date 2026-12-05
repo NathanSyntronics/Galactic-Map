@@ -111,12 +111,15 @@ that every place at least four ranges inside a part of space has the links of th
   from 20 to 1,000 ly, low and medium detail, two centres): the stars inside `R` are the same with
   the network on and off; always using `R + M` had cost up to 45 % of them.
 * If the region holds more than 150,000 places or 1.5 million candidate pairs, the network is not
-  computed and the settings show a hint to reduce the radius. Measured in a browser (4-core
-  container, software rendering, default settings, 1.31): 20 ly (1,700 places) 10–25 ms, 50 ly
-  (5,600) 30–55 ms, 100 ly (21,000) 50–160 ms, 150 ly (54,000) 0.13–0.23 s, 200 ly (108,000)
-  0.23–0.33 s, 215 ly (130,000) up to 0.45 s (the greedy selection before 1.31, with a margin of
-  three ranges, took about two thirds of that). With the default detail level the limit is reached
-  at about 225 ly.
+  computed and the settings show a hint to reduce the radius. The stars are grouped into places on
+  the main thread (that needs their data), the links are computed in a worker
+  (`computeNetworkAsync`, `src/network/links-async.ts`; without workers on the main thread); the
+  map shows the last network meanwhile, and a result that a newer computation (or switching the
+  network off) has overtaken is dropped. Measured in a browser (4-core container, software
+  rendering, default settings, 1.32), in all and on the main thread: 20 ly (1,700 places) 6–37 ms,
+  2–13 ms; 100 ly (21,000) 34–62 ms, 12–36 ms; 150 ly (54,000) about 0.1 s, 30–37 ms; 200 ly
+  (108,000) 0.19–0.5 s, 60–75 ms. With the default detail level the limit is reached at about
+  225 ly.
   After such a result the level-of-detail selection goes back to `R` alone (the region's extra
   stars are of no use) until the network is switched on again, the jump range or the shown stars
   change, the radius drops below 90 % of the one that failed (not on every step of a zoom: each try
@@ -127,12 +130,13 @@ that every place at least four ranges inside a part of space has the links of th
   change with the camera position; the settings ask to reduce the radius or raise the detail
   level. With the default detail level this happens beyond about 250 ly (the place limit comes
   first), with the phone default (low) beyond about 150 ly.
-* Recomputed (throttled, at most every 250 ms and spaced by 4× the last computation time) when the
-  view centre has moved by more than 5 % of `R`, when nodes are loaded or evicted, when a setting
-  that affects the network changes, and when attributes change (capacity by attribute, hidden
-  stars). A computation that took more than 50 ms waits until the view has rested for 300 ms (or
-  the centre has moved by `min(0.3 R, M − jumpRange)`, where the drawn links stop covering the
-  sphere), so that moving the view stays smooth.
+* Recomputed (throttled, at most every 250 ms and spaced by 4× the last computation's time on the
+  main thread, never while one is still in the worker) when the view centre has moved by more than
+  5 % of `R`, when nodes are loaded or evicted, when a setting that affects the network changes,
+  and when attributes change (capacity by attribute, hidden stars). A computation that took more
+  than 50 ms on the main thread waits until the view has rested for 300 ms (or the centre has moved
+  by `min(0.3 R, M − jumpRange)`, where the drawn links stop covering the sphere), so that moving
+  the view stays smooth.
 * **Zooming.** The radius follows the zoom by default (radius = camera distance / 2.2, updated in
   steps of 1 %). While the radius changes (and for 300 ms after) and the drawn links still cover
   the visible sphere (`offset + R ≤ R₀ + M − jumpRange`, `R₀` the radius of the last

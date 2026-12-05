@@ -26,7 +26,7 @@ import {
 } from './data/octree';
 import { formatLy, formatNumber, getLang, jumpStatsText, localName, setLang, t, type MessageKey } from './i18n';
 import { VERSION } from './version';
-import { computeJumpLinksAsync } from './network/links-async';
+import { computeJumpLinksAsync, computeNetworkAsync } from './network/links-async';
 import {
   MAX_PAIRS,
   MAX_PLACES,
@@ -363,6 +363,9 @@ export class App {
   private routeTapEnd: 'from' | 'to' | null = null;
   /** The jump network needs to be recomputed. */
   private jumpDirty = true;
+  /** Generation of the latest network computation; that of the one still in the worker, or 0. */
+  private jumpGen = 0;
+  private jumpPending = 0;
   /** The radius changed or the selection lost nodes: recomputed only if the network no longer serves. */
   private jumpCheck = false;
   private lastJump = -Infinity;
@@ -1136,6 +1139,9 @@ export class App {
     if (has(...ROUTE_KEYS) || (s.missingStyle === 'hide' && has('colorBy', 'sizeBy'))) this.planner.invalidate(ROUTE_DELAY_MS);
     if (has('jumpColor')) this.jumpLines.setMode(s.jumpColor);
     if (has('jumps') && !s.jumps) {
+      // (a computation still in the worker is dropped)
+      this.jumpGen++;
+      this.jumpPending = 0;
       this.jumpLines.clear();
       this.info.updateJumps();
       this.updateJumpStatus();
@@ -2493,14 +2499,18 @@ export class App {
     return { by: 'luminosity', faint: s.jumpFaint, sun: s.jumpSun, bright: s.jumpBright };
   }
 
-  /** Computes the network from the shown stars around the view centre. */
+  /**
+   * Computes the network from the shown stars around the view centre: the places here, the links
+   * in a worker (the map goes on meanwhile and shows the last network until the new one is there;
+   * a newer computation, or the network switched off, drops the result).
+   */
   private recomputeJumps(): void {
     this.jumpDirty = false;
     const s = this.store.get();
     const t0 = performance.now();
+    const gen = ++this.jumpGen;
     const centre = this.nav.target;
     const region = s.radius + jumpMargin(s.jumpRange);
-    const wasOverflow = !!this.jumpLines.network?.overflow;
     const opt: NetworkOptions = {
       centre: { x: centre.x, y: centre.y, z: centre.z },
       radius: region,
@@ -2513,33 +2523,54 @@ export class App {
       connect: s.jumpConnect,
       maxCandidates: MAX_PAIRS,
     };
-    let net: JumpNetwork;
-    if (this.jumpRegion) {
-      const sources = this.starfield.visibleNodes().filter((rn) => rn.node.box.distanceToPoint(centre) <= region + rn.data.vmax * Math.abs(rn.data.movedTo));
-      net = computeNetwork(sources, opt);
-      if (net.overflow === 'places' || net.overflow === 'pairs') {
-        // the region's extra stars are of no use: the level of detail goes back to the sphere
-        this.jumpBlocked = { kind: net.overflow, centre: centre.clone(), radius: s.radius };
-        this.lodDirty = true;
-      }
-    } else {
+    if (!this.jumpRegion) {
       // without all stars of the region the links would depend on the camera: not computed
-      net = { ...computeNetwork([], opt), overflow: this.jumpBlocked?.kind ?? 'detail' };
+      this.showJumps(gen, { ...computeNetwork([], opt), overflow: this.jumpBlocked?.kind ?? 'detail' }, t0, performance.now() - t0, s.radius);
+      return;
     }
+    const sources = this.starfield.visibleNodes().filter((rn) => rn.node.box.distanceToPoint(centre) <= region + rn.data.vmax * Math.abs(rn.data.movedTo));
+    this.jumpPending = gen;
+    const net = computeNetworkAsync(sources, opt);
+    // (the main thread's share: grouping the places, before the worker takes over)
+    const main = performance.now() - t0;
+    net.then(
+      (n) => this.showJumps(gen, n, t0, main, s.radius),
+      (err) => {
+        console.error('jump network failed', err);
+        if (gen === this.jumpGen) this.jumpPending = 0;
+      },
+    );
+  }
+
+  /** A computed network is shown, unless a newer computation started or the network is off. */
+  private showJumps(gen: number, net: JumpNetwork, t0: number, main: number, radius: number): void {
+    if (gen !== this.jumpGen) return;
+    this.jumpPending = 0;
+    const s = this.store.get();
+    if (!s.jumps) return;
+    if (net.overflow === 'places' || net.overflow === 'pairs') {
+      // the region's extra stars are of no use: the level of detail goes back to the sphere
+      this.jumpBlocked = { kind: net.overflow, centre: new Vector3(net.centre.x, net.centre.y, net.centre.z), radius };
+      this.lodDirty = true;
+    }
+    const wasOverflow = !!this.jumpLines.network?.overflow;
     // all links of the region: the shader fades them out at the edge of the visible sphere, so
-    // the view can move by up to two jump ranges before links go missing
+    // the view can move by up to three jump ranges before links go missing
+    const t1 = performance.now();
     this.jumpLines.set(net, s.jumpColor);
     this.highlightJumps();
     this.lastJump = performance.now();
-    this.jumpCost = this.lastJump - t0;
+    // the main thread's time (grouping, drawing), which a moving view waits for when it is long
+    this.jumpCost = main + (this.lastJump - t1);
     if (import.meta.env.DEV) {
       const { places, links, overflow } = net;
-      console.debug(`jumps: ${places.count} places, ${links.candidates} pairs, ${links.count} links, ${overflow ?? 'ok'}, ${this.jumpCost.toFixed(1)} ms`);
+      console.debug(`jumps: ${places.count} places, ${links.candidates} pairs, ${links.count} links, ${overflow ?? 'ok'}, ${(this.lastJump - t0).toFixed(1)} ms (main thread ${this.jumpCost.toFixed(1)} ms)`);
     }
     if (wasOverflow !== !!net.overflow) this.updateLegend();
     this.updateJumpStatus();
     this.info.updateJumps();
   }
+
 
   private highlightJumps(): void {
     const net = this.jumpLines.network;
@@ -4127,7 +4158,7 @@ export class App {
       const zooming = covered && now - this.lastRadiusChange < 300;
       const ready = !zooming && (this.jumpCost < 50 || now - this.lastViewChange > 300 || moved > slack);
       // after a pending restyle (shown stars), and spaced so that it takes at most ~20 % of the time
-      if (this.jumpDirty && ready && !this.styleDirty && now - this.lastJump >= Math.max(250, 4 * this.jumpCost)) this.recomputeJumps();
+      if (this.jumpDirty && ready && !this.jumpPending && !this.styleDirty && now - this.lastJump >= Math.max(250, 4 * this.jumpCost)) this.recomputeJumps();
       // like the faint stars: the more stars in view, the fainter the lines, so dense regions stay readable
       const density = MathUtils.clamp(Math.sqrt(1500 / Math.max(this.litInView, 1)), 0.2, 1);
       this.jumpLines.update(c, s.radius, s.jumpOpacity * density);

@@ -2,6 +2,13 @@
 
 Every round of changes that goes live raises the version by 0.01 (README, *Versions*).
 
+## 1.32 (2026-12-05)
+
+* The links of the map's jump network and of a route's corridor are computed in a background
+  thread, as a faction's were already: the map goes on meanwhile and shows the last network until
+  the new one is there. The main thread now needs about a third of the time (150 ly: about 30 ms
+  of 0.1 s; 200 ly: 60–75 ms).
+
 ## 1.31 (2026-12-05)
 
 * The jump network's links depend only on the stars and the link settings, never on the part of

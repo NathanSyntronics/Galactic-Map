@@ -211,8 +211,9 @@ w = 18; Arcturus (37 ly) 7 jumps, 48 ly, at 18; Pollux (34 ly) 10 jumps, 69 ly, 
 Betelgeuse at 36, network 35 ms and search 3 ms in total over both widths.
 
 Findings:
-* The search is cheap; computing the corridor network costs more, and loading the corridor's
-  nodes (12–15 MB for Betelgeuse) costs most.
+* The search is cheap; computing the corridor network costs more (its links are computed in a
+  background thread since 1.32, so the map goes on meanwhile), and loading the corridor's nodes
+  (12–15 MB for Betelgeuse) costs most.
 * The network is sparse (about 3.9 links per place, mean link 5.9 ly), so routes are long: about
   1.5 times the straight distance, with about 4.4 ly of progress per jump.
 * Inside the first corridor (`w = 18`) the links often do not connect a long route: Sun →

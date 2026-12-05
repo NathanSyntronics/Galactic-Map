@@ -9,7 +9,7 @@ import { NODE_KEY_SHIFT } from '../data/octree';
 import { starLogL } from '../render/starfield';
 import { scalePosition } from '../render/style';
 import { segmentDistance2 } from './capsule';
-import { LINK_RADIUS, capacityFromLogL, capacityFromPosition, closePairs, computeJumpLinks, linksOfPlace, type JumpLinks, type PlaceLink } from './jumps';
+import { LINK_RADIUS, capacityFromLogL, capacityFromPosition, closePairs, computeJumpLinks, linksOfPlace, type JumpLinks, type JumpParams, type JumpPlaces, type PlaceLink } from './jumps';
 
 /** Stars of one loaded octree node. */
 export interface PlaceSource {
@@ -389,12 +389,21 @@ function noLinks(): JumpLinks {
 /** Places and links around the centre (docs/JUMP_NETWORK.md). */
 export function computeNetwork(sources: PlaceSource[], opt: NetworkOptions): JumpNetwork {
   const places = buildPlaces(sources, opt);
-  const base = { places, centre: { ...opt.centre }, region: opt.radius, range: opt.range };
-  if (places.overflow) return { ...base, links: noLinks(), overflow: 'places' };
-  const links = computeJumpLinks(
+  return networkFrom(places, opt, places.overflow ? null : computeJumpLinks(...linkInput(places, opt)));
+}
+
+/** The input of computeJumpLinks for grouped places (computeNetwork, or the same in a worker). */
+export function linkInput(places: PlaceSet, opt: NetworkOptions): [JumpPlaces, JumpParams] {
+  return [
     { count: places.count, positions: places.positions, capacities: places.capacities, keys: places.keys },
     { range: opt.range, hub: opt.hub, kSun: opt.kSun, connect: opt.connect, maxCandidates: opt.maxCandidates },
-  );
+  ];
+}
+
+/** The network of grouped places and their links (none when the places overflowed). */
+export function networkFrom(places: PlaceSet, opt: NetworkOptions, links: JumpLinks | null): JumpNetwork {
+  const base = { places, centre: { ...opt.centre }, region: opt.radius, range: opt.range };
+  if (places.overflow || !links) return { ...base, links: noLinks(), overflow: 'places' };
   return { ...base, links, overflow: links.overflow ? 'pairs' : null };
 }
 

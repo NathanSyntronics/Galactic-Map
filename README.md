@@ -310,9 +310,10 @@ specified in [`docs/JUMP_NETWORK.md`](docs/JUMP_NETWORK.md):
   level's point budget, so the network never thins out the stars in the visible sphere. More
   than 150,000 places or 1.5 million candidate pairs are not computed, and neither is a region
   whose stars do not all fit the detail level (the settings then ask for a smaller radius); with
-  the default detail level this allows radii up to about 225 ly. The default view (20 ly) takes
-  about 15 ms, 100 ly about 0.05–0.15 s, 200 ly about 0.25–0.35 s; a slow computation waits until
-  the view rests. Zooming in computes nothing while the computed region still holds the one the view
+  the default detail level this allows radii up to about 225 ly. The links are computed in a
+  background thread (the map shows the last network meanwhile): the default view (20 ly) takes
+  about 15 ms, 100 ly about 50 ms, 200 ly about 0.2–0.5 s, of which the main thread needs about a
+  third (grouping the stars, drawing); a slow computation waits until the view rests. Zooming in computes nothing while the computed region still holds the one the view
   needs, until it is 1.5 times as large; zooming out computes once the zoom pauses.
 * **Display.** Lines coloured by their length (or in the stars' colours, or one teal) end at the
   edge of the visible sphere, fading out like the stars, and get fainter when many stars are in

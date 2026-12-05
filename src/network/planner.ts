@@ -5,7 +5,8 @@
  */
 import { designationOf, type NodeData } from '../data/format';
 import { nodesInCapsule, type Aabb, type Vec3 } from './capsule';
-import { MAX_PAIRS, MAX_PLACES, computeNetwork, placeOfStar, type CapacityRule, type JumpNetwork, type PlaceSource, type PlaceSet } from './places';
+import { computeNetworkAsync } from './links-async';
+import { MAX_PAIRS, MAX_PLACES, placeOfStar, type CapacityRule, type JumpNetwork, type PlaceSource, type PlaceSet } from './places';
 import { jumpCostFn, plainCost, planRoute, type CorridorGraph, type JumpCost, type RouteMode, type RouteTry } from './route';
 
 /** A corridor whose nodes hold more data than this is refused before loading (Sun–Betelgeuse at w = 128: 25 MB). */
@@ -442,12 +443,12 @@ export class RoutePlanner<N extends CorridorNode> {
       if (signal.aborted) return { refused: 'cancelled' };
       corridor = nodes;
       this.setStatus({ kind: 'computing', width: c.width });
-      // let the status show before the computation blocks
+      // let the status show before the places are grouped (the links follow in a worker)
       await new Promise((r) => setTimeout(r, 0));
       if (signal.aborted) return { refused: 'cancelled' };
       const tn = now();
       const sources = nodes.map((n) => this.styled(n.path));
-      const net = computeNetwork(sources, {
+      const net = await computeNetworkAsync(sources, {
         centre: from.pos,
         to: to.pos,
         radius: c.networkWidth,
@@ -461,6 +462,7 @@ export class RoutePlanner<N extends CorridorNode> {
         maxCandidates: MAX_PAIRS,
       });
       stats.networkMs += now() - tn;
+      if (signal.aborted) return { refused: 'cancelled' };
       stats.tried.push(c.width);
       stats.nodes = nodes.length;
       stats.bytes = bytes;
