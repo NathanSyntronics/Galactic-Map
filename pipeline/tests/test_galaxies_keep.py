@@ -13,8 +13,9 @@ class _Answer:
         self.content = content
 
 
-def _site(monkeypatch, meta: dict, data: bytes) -> list[str]:
-    """A site whose data directory holds these galaxies; returns the URLs asked for."""
+def _site(monkeypatch, meta: dict, data: bytes, answers: bytes | None = None) -> list[str]:
+    """A site whose data directory holds these galaxies (and HyperLEDA's answers, if given); returns
+    the URLs asked for."""
     asked = []
 
     def request(method, url, **kw):
@@ -23,6 +24,8 @@ def _site(monkeypatch, meta: dict, data: bytes) -> list[str]:
             return _Answer(json.dumps(meta).encode())
         if url.endswith("/galaxies.bin"):
             return _Answer(data)
+        if url.endswith("/nedd_leda.csv.gz") and answers is not None:
+            return _Answer(answers)
         raise requests.HTTPError("404 Not Found")
 
     monkeypatch.setattr(G, "request", request)
@@ -38,10 +41,19 @@ def test_the_published_galaxies_are_kept_unchanged(tmp_path, monkeypatch):
     meta, data = _published()
     asked = _site(monkeypatch, meta, data)
     got = G.keep_published("https://example.org/map/data", tmp_path / "out")
-    assert asked == ["https://example.org/map/data/galaxies.json", "https://example.org/map/data/galaxies.bin"]
+    assert asked[:2] == ["https://example.org/map/data/galaxies.json", "https://example.org/map/data/galaxies.bin"]
     assert got == meta
     assert (tmp_path / "out" / "galaxies.bin").read_bytes() == data
     assert json.loads((tmp_path / "out" / "galaxies.json").read_text()) == meta
+    # no HyperLEDA answers published yet: none written
+    assert not (tmp_path / "out" / "nedd_leda.csv.gz").exists()
+
+
+def test_the_published_hyperleda_answers_stay_published(tmp_path, monkeypatch):
+    meta, data = _published()
+    _site(monkeypatch, meta, data, answers=b"\x1f\x8b-the-answers")
+    G.keep_published("https://example.org/data/", tmp_path)
+    assert (tmp_path / "nedd_leda.csv.gz").read_bytes() == b"\x1f\x8b-the-answers"
 
 
 @pytest.mark.parametrize("change", [{"format": "other"}, {"version": G.FORMAT_VERSION + 1}, {"recordBytes": 40}, {"data": "g.bin"}, {"count": 3}])

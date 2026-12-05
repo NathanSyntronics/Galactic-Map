@@ -15,6 +15,12 @@ unchanged, once they are checked to have this build's file format (`format`, `ve
 `recordBytes`, the size of `galaxies.bin`). HyperLEDA has refused requests from cloud servers since
 4 December 2026, so the galaxies of 16 November 2026 stay online until it answers again.
 
+HyperLEDA's answers (`nedd_leda.csv`, every NED-D name asked for, found or not) are written next to
+the galaxies as `nedd_leda.csv.gz` and published with them; a build whose cache lacks them takes
+them from the site (the environment variable `GALMAP_SITE_DATA`, the site's data directory) before
+it asks HyperLEDA, which it then does only for names the published table lacks. NED-D v17.1 never
+changes, so once HyperLEDA has answered for all its names, no later build needs HyperLEDA.
+
 ### Sources
 
 | Catalogue | What | Galaxies |

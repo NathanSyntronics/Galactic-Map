@@ -1126,7 +1126,10 @@ def build(out: Path, refresh: bool = False) -> dict:
     names = [v for v in pd.concat([ungc["name"], lvdb["name"]]) if isinstance(v, str) and v and not CATALOGUE_RE.match(v)]
     found = load_wikidata_by_label(names, refresh)
     nd = nedd_mod.galaxies(refresh)
-    return write(wikipedia_names(galaxy_table(cf4, ungc, lvdb, xsc, labels, codes, wpos, nd), found), out)
+    meta = write(wikipedia_names(galaxy_table(cf4, ungc, lvdb, xsc, labels, codes, wpos, nd), found), out)
+    # HyperLEDA's answers go out with the galaxies, for later builds (nedd.SITE_DATA)
+    nedd_mod.publish_answers(out)
+    return meta
 
 
 def keep_published(base_url: str, out: Path) -> dict:
@@ -1143,6 +1146,12 @@ def keep_published(base_url: str, out: Path) -> dict:
     out.mkdir(parents=True, exist_ok=True)
     (out / "galaxies.bin").write_bytes(data)
     (out / "galaxies.json").write_bytes(raw)
+    # HyperLEDA's answers published with them stay published too (none before 1.30)
+    try:
+        answers = request("GET", base + nedd_mod.PUBLISHED, timeout=300, retries=2, no_retry=(404,)).content
+        (out / nedd_mod.PUBLISHED).write_bytes(answers)
+    except SOURCE_ERRORS:
+        pass
     return meta
 
 

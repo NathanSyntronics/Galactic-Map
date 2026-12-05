@@ -16,7 +16,10 @@ method; among the measurements of that method the median modulus, with their med
 from __future__ import annotations
 
 import csv
+import gzip
+import io
 import logging
+import os
 import re
 import time
 from pathlib import Path
@@ -24,7 +27,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from .download import CACHE_DIR, fetch, request
+from .download import CACHE_DIR, SOURCE_ERRORS, fetch, request
 
 log = logging.getLogger(__name__)
 
@@ -32,6 +35,12 @@ NEDD_URL = "https://ned.ipac.caltech.edu/Archive/Distances/NED30.5.1-D-17.1.2-20
 #: HyperLEDA's SQL interface (the Lyon site's mirror at the Observatoire de Haute-Provence)
 LEDA_URL = "http://atlas.obs-hp.fr/hyperleda/fG.cgi"
 CACHE = CACHE_DIR / "galaxies"
+#: the website's data directory (env GALMAP_SITE_DATA, set by the website workflow): HyperLEDA's
+#: answers are published there with the galaxies (PUBLISHED), and a build whose cache lacks them
+#: takes them from there. NED-D v17.1 never changes, so its names need asking for only once
+#: (HyperLEDA has refused requests from cloud servers since 4 December 2026).
+SITE_DATA = os.environ.get("GALMAP_SITE_DATA", "")
+PUBLISHED = "nedd_leda.csv.gz"
 
 SOURCE_INFO = {
     "key": "nedd",
@@ -157,10 +166,33 @@ def _leda_batch(names: list[str]) -> list[tuple[int, str, float, float, str, lis
     return out
 
 
+def published_answers(site: str) -> pd.DataFrame | None:
+    """HyperLEDA's answers as published with the website's data at `site` (see PUBLISHED), or None
+    when there are none (not published yet, or the site cannot be reached)."""
+    url = site.rstrip("/") + "/" + PUBLISHED
+    try:
+        raw = request("GET", url, timeout=300, retries=2, no_retry=(404,)).content
+    except SOURCE_ERRORS as err:
+        log.info("HyperLEDA's answers are not published at %s (%s)", url, err)
+        return None
+    # (served as a gzip file; a server may have decompressed it already)
+    data = gzip.decompress(raw) if raw[:2] == b"\x1f\x8b" else raw
+    return pd.read_csv(io.BytesIO(data), dtype={"name": str})
+
+
+def publish_answers(out: Path) -> None:
+    """HyperLEDA's answers (the cache, nedd_leda.csv) written to `out` next to the galaxies,
+    gzip-compressed (the same bytes for the same answers), for later builds (SITE_DATA)."""
+    path = CACHE / "nedd_leda.csv"
+    if path.exists():
+        (out / PUBLISHED).write_bytes(gzip.compress(path.read_bytes(), mtime=0))
+
+
 def resolve(names: list[str], refresh: bool = False, batch: int = 300) -> pd.DataFrame:
     """PGC number, position (degrees) and HyperLEDA's type, size, shape and B magnitude of each name
     that HyperLEDA knows: name, pgc, ra, dec, t, logd25, logr25, pa, bt. Cached in nedd_leda.csv
-    (names asked for and not found are kept too, with pgc 0)."""
+    (names asked for and not found are kept too, with pgc 0); names the cache lacks are taken from
+    the answers published with the website's data (SITE_DATA) before HyperLEDA is asked."""
     path = CACHE / "nedd_leda.csv"
     cols = ["name", "pgc", "ra", "dec", *LEDA_FIELDS]
     known = pd.read_csv(path, dtype={"name": str}) if path.exists() and not refresh else pd.DataFrame(columns=cols)
@@ -169,6 +201,17 @@ def resolve(names: list[str], refresh: bool = False, batch: int = 300) -> pd.Dat
         known = pd.DataFrame(columns=cols)
     asked = set(known["name"])
     todo = [n for n in dict.fromkeys(names) if n not in asked]
+    if todo and SITE_DATA and not refresh:
+        pub = published_answers(SITE_DATA)
+        if pub is not None and all(c in pub for c in cols):
+            new = pub[~pub["name"].isin(asked)][cols]
+            if len(new):
+                known = new if known.empty else pd.concat([known, new], ignore_index=True)
+                CACHE.mkdir(parents=True, exist_ok=True)
+                known.to_csv(path, index=False)
+                asked = set(known["name"])
+                todo = [n for n in todo if n not in asked]
+                log.info("HyperLEDA: %d answers taken from the published data", len(new))
     if todo:
         log.info("HyperLEDA: resolving %d names (%d cached)", len(todo), len(asked))
     found: list[dict] = []

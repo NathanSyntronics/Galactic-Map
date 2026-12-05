@@ -151,3 +151,38 @@ def test_a_refusing_hyperleda_is_not_asked_again(monkeypatch):
     with pytest.raises(requests.HTTPError):
         nedd._leda_batch(["NGC 0224"])
     assert asked == [nedd.LEDA_URL]
+
+
+def test_hyperleda_answers_published_with_the_site_are_taken_first(tmp_path, monkeypatch):
+    import gzip
+
+    cols = ["name", "pgc", "ra", "dec", *nedd.LEDA_FIELDS]
+    table = pd.DataFrame([["NGC 0224", 2557, 10.68, 41.27, 3.0, 3.3, 0.45, 35.0, 4.36], ["UGC 99999", 0, None, None, None, None, None, None, None]], columns=cols)
+    monkeypatch.setattr(nedd, "CACHE", tmp_path / "cache")
+    nedd.CACHE.mkdir()
+    table.to_csv(nedd.CACHE / "nedd_leda.csv", index=False)
+    # published with the galaxies, compressed (the same bytes for the same answers)
+    out = tmp_path / "out"
+    out.mkdir()
+    nedd.publish_answers(out)
+    raw = (out / nedd.PUBLISHED).read_bytes()
+    nedd.publish_answers(out)
+    assert (out / nedd.PUBLISHED).read_bytes() == raw
+    # a later build with an empty cache takes them from the site and asks HyperLEDA for nothing
+    (nedd.CACHE / "nedd_leda.csv").unlink()
+
+    class Answer:
+        content = raw
+
+    asked = []
+    monkeypatch.setattr(nedd, "SITE_DATA", "https://example.org/data/")
+    monkeypatch.setattr(nedd, "request", lambda method, url, **kw: asked.append(url) or Answer())
+    monkeypatch.setattr(nedd, "_leda_batch", lambda names: pytest.fail("HyperLEDA asked"))
+    got = nedd.resolve(["NGC 0224", "UGC 99999"]).set_index("name")
+    assert asked == ["https://example.org/data/nedd_leda.csv.gz"]
+    assert got.loc["NGC 0224", "pgc"] == 2557 and got.loc["UGC 99999", "pgc"] == 0
+    assert (nedd.CACHE / "nedd_leda.csv").exists()
+    # names it lacks are asked for (and HyperLEDA's refusal still stops the build)
+    monkeypatch.setattr(nedd, "_leda_batch", lambda names: (_ for _ in ()).throw(RuntimeError("asked " + ",".join(names))))
+    with pytest.raises(RuntimeError, match="asked NGC 0598"):
+        nedd.resolve(["NGC 0224", "NGC 0598"])

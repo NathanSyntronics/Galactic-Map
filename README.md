@@ -586,4 +586,7 @@ workflow*). To enable it, set *Settings → Pages → Source* to *GitHub Actions
   published on the site stay (`python -m galmap.galaxies --keep-published <the site>/data/`, once
   they are checked to have the build's file format), with a warning on the run's page, and the
   rest of the new version goes online. HyperLEDA, which places the NED-D galaxies, has refused
-  requests from cloud servers (403) since 4 December 2026; a refusal is not asked again.
+  requests from cloud servers (403) since 4 December 2026; a refusal is not asked again. Its
+  answers are published with the galaxies (`data/nedd_leda.csv.gz`) and taken from the site when
+  the cache lacks them (`GALMAP_SITE_DATA`): NED-D does not change, so its names need asking for
+  only once.

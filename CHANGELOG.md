@@ -2,6 +2,14 @@
 
 Every round of changes that goes live raises the version by 0.01 (README, *Versions*).
 
+## 1.30 (2026-12-05)
+
+* HyperLEDA's answers for the NED-D galaxies (their positions, PGC numbers, sizes and types) are
+  published with the galaxies, and a data build takes them from the site when its cache lacks
+  them. NED-D never changes, so once HyperLEDA has answered again (it has refused requests from
+  cloud servers since 4 December), no later build needs it; until then the galaxies published
+  on 16 November stay.
+
 ## 1.29 (2026-12-04)
 
 * A system one faction holds is now closed to the others also when its colony or station gets

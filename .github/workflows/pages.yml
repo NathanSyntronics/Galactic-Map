@@ -29,6 +29,9 @@ jobs:
       # the Gaia release of the stars beyond 200 pc: the repository variable GAIA_RELEASE ("dr4"
       # once Gaia DR4 is out and `python -m galmap.sources.gaia check dr4` passes, docs/GAIA_DR4.md)
       GALMAP_GAIA_RELEASE: ${{ vars.GAIA_RELEASE || 'dr3' }}
+      # the site's data directory: the galaxies (and HyperLEDA's answers) published there are
+      # taken when a source of them is down or refuses (pipeline/galmap/galaxies.py, nedd.py)
+      GALMAP_SITE_DATA: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/data/
     steps:
       - uses: actions/checkout@v4
 
@@ -76,12 +79,13 @@ jobs:
         working-directory: pipeline
         run: python -m galmap.planets --data ../public/data
 
-      # Galaxies (docs/GALAXIES.md). When a source of them is down or refuses (HyperLEDA, which places
-      # the NED-D galaxies, has refused requests from cloud servers since 4 December 2026), the
-      # galaxies published on the site stay, with a warning on the run's page.
+      # Galaxies (docs/GALAXIES.md). HyperLEDA's answers (the positions of the NED-D galaxies) are
+      # published with them and taken from the site when the cache lacks them; when a source is down
+      # or refuses all the same (HyperLEDA has refused requests from cloud servers since 4 December
+      # 2026), the galaxies published on the site stay, with a warning on the run's page.
       - name: Build galaxy data
         working-directory: pipeline
-        run: python -m galmap.galaxies --out ../public/data --keep-published "https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/data/"
+        run: python -m galmap.galaxies --out ../public/data --keep-published "$GALMAP_SITE_DATA"
 
       # The spacecraft leaving the Solar System (docs/PROBES.md).
       - name: Build probe data
