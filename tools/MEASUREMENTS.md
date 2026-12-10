@@ -225,6 +225,10 @@ second; over the internet, loading the data takes most of the time. A Sun–Bete
   51,809 kept from DR3; 12,502,638 rows, 10,982,245 of them in the selection (DR3: 4.4 M).
 * The build with DR4 (2.0): 13,554,654 stars (1.36: 7,877,846; within 200 pc 2,024,189 against
   2,024,212), 101,877 named; the build itself 235 s, as long as with DR3.
+* Live (2.0): the star data 528 MB in 128 packs, 10,517 nodes (1.36: 77 packs, 5,702 nodes; about
+  320 MB). Far Gaia stars (beyond 700 ly) in the 12 deepest nodes read: 1,233 of 1,234 with DR4
+  values; cards checked: a DR4 star with its DR3 number and one without say "Gaia DR4", a star kept
+  from DR3 says "Gaia DR3". The map around the Sun at 50 ly: 2,375 links, as with 1.36.
 * `combine_dr4` at full scale with synthetic rows (10.6 M + 0.9 M DR4 rows, 5.8 M DR3 rows, random
   positions; the tables written as Parquet, then read and combined in a new process): reading them
   4.4 GB at most, combining 66 s and 10.6 GB at most (1.36); with each table let go as soon as the
