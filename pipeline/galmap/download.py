@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import io
 import logging
+import re
 import time
 from pathlib import Path
 
@@ -25,6 +26,33 @@ def session() -> requests.Session:
 
 class SourceError(RuntimeError):
     """A source answered, but not with what was asked for (a TAP error, a checksum mismatch)."""
+
+
+class QueryRejected(SourceError):
+    """A TAP service cannot parse the query: asking again would fail the same way."""
+
+
+def _rejection(r) -> str | None:
+    """The service's message when it cannot parse the query (an answer 400 with "Cannot parse"; the
+    Gaia archive also answers 400 now and then to a query it ran a minute before, which a retry fixes)."""
+    if getattr(r, "status_code", None) != 400:
+        return None
+    try:
+        text = r.content.decode("utf-8", "replace")
+    except Exception:  # noqa: BLE001
+        return None
+    m = re.search(r"Cannot parse query[^<]*", text)
+    return m.group(0)[:500] if m else None
+
+
+def _said(r) -> str:
+    """The first message of a TAP service's error answer (its INFO element), for the log."""
+    try:
+        text = r.content.decode("utf-8", "replace") if r is not None else ""
+    except Exception:  # noqa: BLE001
+        return ""
+    m = re.search(r"<INFO[^>]*>(.*?)</INFO>", text, re.S)
+    return " ".join(m.group(1).split())[:200] if m else ""
 
 
 #: what a source that is down, overloaded or refusing raises once it has been asked often enough
@@ -118,17 +146,17 @@ def tap_sync(
     timeout: float = 600,
     retries: int = 16,
     mirrors: tuple[str, ...] = (),
-    no_retry: tuple[int, ...] = (400,),
+    no_retry: tuple[int, ...] = (),
 ) -> pd.DataFrame:
     """Run a synchronous ADQL query against a TAP service and return a DataFrame (CSV transport).
 
     A failed query is tried again after 3, 6, 12, ... s, at most 5 min apart (about 50 min of
     pauses in all): an overloaded archive (the ESA Gaia archive refused most queries with 503 for
     stretches of half an hour in November 2026) gets time to recover before the build gives up. With `mirrors` the attempts take turns
-    between the service and its mirrors (SIMBAD at the CfA when the CDS is down). An answer with a
-    status in `no_retry` is raised at once: a query the service cannot parse (400) fails the same
-    way every time, and a caller may handle others itself (the Gaia archive stops anonymous queries
-    after 60 s with 408: gaia._fetch_range asks for smaller pieces instead)."""
+    between the service and its mirrors (SIMBAD at the CfA when the CDS is down). A query the
+    service cannot parse fails at once (QueryRejected), and so does an answer with a status in
+    `no_retry`, which the caller handles itself (the Gaia archive stops anonymous queries after
+    60 s with 408: gaia._fetch_range asks for smaller pieces instead)."""
     data = {"REQUEST": "doQuery", "LANG": "ADQL", "FORMAT": fmt, "QUERY": query}
     if maxrec is not None:
         data["MAXREC"] = str(maxrec)
@@ -137,6 +165,9 @@ def tap_sync(
         try:
             service = (endpoint, *mirrors)[attempt % (1 + len(mirrors))]
             r = session().post(service.rstrip("/") + "/sync", data=data, timeout=(CONNECT_TIMEOUT, timeout))
+            rejected = _rejection(r)
+            if rejected:
+                raise QueryRejected(f"TAP query rejected by {service}: {rejected}")
             r.raise_for_status()
             text = r.content.decode("utf-8")
             if text.lstrip().startswith("<?xml") or "<VOTABLE" in text[:500]:
@@ -144,9 +175,10 @@ def tap_sync(
             return pd.read_csv(io.StringIO(text), dtype=str, keep_default_na=False)
         except (requests.RequestException, RuntimeError) as err:
             status = getattr(getattr(err, "response", None), "status_code", None)
-            if attempt == retries or status in no_retry:
+            if attempt == retries or status in no_retry or isinstance(err, QueryRejected):
                 raise
-            log.warning("TAP query to %s failed (%s), retrying in %.0f s", service, err, delay)
+            said = _said(getattr(err, "response", None))
+            log.warning("TAP query to %s failed (%s%s), retrying in %.0f s", service, err, f": {said}" if said else "", delay)
             time.sleep(delay)
             delay = min(delay * 2, MAX_RETRY_DELAY)
     raise AssertionError("unreachable")

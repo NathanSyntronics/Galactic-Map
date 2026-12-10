@@ -2,6 +2,11 @@
 
 Every round of changes that goes live raises the version by 0.01 (README, *Versions*).
 
+## 1.36 (2026-12-10)
+
+* The Gaia DR4 download goes on after an error answer that the Gaia archive gives now and then to
+  a query it can run (the first run stopped there); only a query it cannot parse stops at once.
+
 ## 1.35 (2026-12-10)
 
 * The build of the map's data downloads Gaia DR4 in the background, for the switch in version

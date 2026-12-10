@@ -212,8 +212,8 @@ DR4_NUMERIC = ("ref_epoch", "tentative_parallax_bias", "angular_distance", "magn
 HIP_COLUMNS = "hip, ra, dec, plx, e_plx, pm_ra, pm_de, hp_mag, b_v"
 
 
-#: statuses a range query raises at once: a query the archive cannot parse, and its time limit
-NO_RETRY = (400, 408)
+#: the status a range query raises at once: the archive's time limit (the piece is halved instead)
+NO_RETRY = (408,)
 
 
 def _timed_out(err: Exception) -> bool:
