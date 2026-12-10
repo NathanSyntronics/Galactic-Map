@@ -49,9 +49,9 @@ can also be deleted. At most eight factions. They are stored in the browser.
 The faction grows in the jump network of the stars of its *region*, computed with the settings of
 the jump network (range, links per star, hubs, connecting groups) and from the stars shown (brown
 and white dwarfs, distance uncertainty); changing them starts it again. The region is made of
-balls: the first one around its home, 122 ly in radius with the default jump range (twice four
+balls: the first one around its home, 131 ly in radius with the default jump range (twice 4.5
 jump ranges plus 50 ly, at least 100 ly). As soon as the faction's search for its next route
-reaches a place near the region's edge (within four jump ranges of it, where stars beyond the
+reaches a place near the region's edge (within 4.5 jump ranges of it, where stars beyond the
 edge could still change its links), a ball is added half a radius beyond that place, and the
 faction goes on there; meanwhile its simulation waits (the panel says *its region grows, to … ly
 from home*). So the region follows the faction's arms wherever they reach, with no limit in
@@ -65,10 +65,10 @@ faction takes, its stars move by hundredths of a light year). The jumps are draw
 where they are at the date shown, and move with them as the clock runs.
 
 Each ball adds the places of its stars, and links are computed again only around it: the links of
-its new places and of the outer places next to it, from all places within four jump ranges of
+its new places and of the outer places next to it, from all places within 4.5 jump ranges of
 them. The jump network's rule is local (docs/JUMP_NETWORK.md, "Which links": a place's links depend
-only on the places within four jump ranges), so these come out exactly as for the whole region at
-once. A place is outer until a ball holds it at least four jump ranges inside its edge, where stars
+only on the places within 4.5 jump ranges), so these come out exactly as for the whole region at
+once. A place is outer until a ball holds it at least 4.5 jump ranges inside its edge, where stars
 beyond the edge can no longer change its links: its links are then those of the whole sky and never
 change again. A star of a new ball that belongs to an older place joins it instead of
 becoming a place of its own, as the stars of one ball are grouped: a member of a multiple system
@@ -77,27 +77,27 @@ chain of close stars, that the edge of an older ball parted). The place then tak
 capacity from all its stars, as one ball's place does (the class of its brightest star, the
 capacity by the jump network's rule), and keeps its position, so that its links keep their
 lengths. The network made this way is exactly the one computed for the whole region at once:
-around the Sun in 2110 (16 balls, 101,847 places) all 186,283 links are the same (before 1.31, with
+around the Sun in 2110 (15 balls, 113,507 places) all 202,306 links are the same (before 1.31, with
 the greedy link rule, a few links at and beyond the balls' edges differed).
 
 A region holds at most 900,000 places, as many as 500 ly around the Sun: then it grows no more, its
 edge is final, and the faction settles what is left within it. The Solar Empire alone reaches that
-in 2149 with 25,100 colonies, its region then reaching 625 ly from the Sun in 315 balls; it has its
-most colonies, 50,000, in 2162, 2,109 of them farther than 500 ly from the Sun, the farthest at
-619 ly. Before 1.27 the region was a sphere around the home of at most 500 ly,
+in 2146 with 22,000 colonies, its region then reaching 634 ly from the Sun in 253 balls; it has its
+most colonies, 50,000, in 2161, 1,869 of them farther than 500 ly from the Sun, the farthest at
+618 ly. Before 1.27 the region was a sphere around the home of at most 500 ly,
 whose network was computed again as a whole each time it grew: the farthest arm, not the bulk of
 the faction's systems, set its size, so the whole sphere had to be held for a few arms.
 
 A ball is loaded and linked while the map goes on (its places in pieces between frames, its links
-in a worker, with all places within four jump ranges of those linked again): about 0.16 s a ball
-on average, at most about 0.4 s (measured with software rendering in a 4-core container; the
-Solar Empire's 315 balls took 51 s in all), a little more once the region is large (its links and
+in a worker, with all places within 4.5 jump ranges of those linked again): about 0.2 s a ball
+on average, at most about 0.5 s (measured with software rendering in a 4-core container; the
+Solar Empire's 253 balls took 51 s in all), a little more once the region is large (its links and
 the simulation's adjacency are copied once per ball). Should a ball fail (an
 error while its places or links are made, or too many candidate pairs for its links; the stars of
 nodes that cannot be loaded are left out), the region grows no more and the faction settles what
 is left within it, as in a full region. A full region needs about as
 much memory as 1.26's 500 ly region: the page takes about 0.5 GB in all with one such faction. Two
-factions around the Sun and Arcturus fill their regions in 2144 and 2146 and stop around 2156 with
+factions around the Sun and Arcturus fill their regions in 2143 and 2142 and stop around 2155 with
 57,000 colonies together (nothing left within reach; 1.26: 52,000 within 500 ly), the page then
 taking about 0.9 GB (1.26: 0.9 GB); a smaller *most colonies* keeps them smaller.
 
@@ -105,8 +105,14 @@ The Solar Empire alone, with the default parameters (50,000 colonies at most):
 
 | jump costs | first steps | 2100 | 2200 | region beyond 500 ly | region full | end |
 |---|---|---|---|---|---|---|
-| linear (default) | station Lalande 21185 (2039), colony Groombridge 1618 (2044), station Sirius (2048), colonies Epsilon Eridani (2051), Tau Ceti (2052) | 320 colonies, 200 stations | (done) | 2138, 11,100 colonies | 2149, 25,100 colonies | 2162: 50,000 colonies (its most), 97,987 stations |
-| exponential, k = 2 | stations Barnard's Star (2051), Ross 154 (2059), colony Lacaille 8760 (2079), stations Gliese 887 (2082), EZ Aquarii (2083), … | 5 colonies, 12 stations | 136 colonies, 254 stations | 2316, 7,200 colonies | 2355, 21,400 colonies | 2402: 49,470 colonies |
+| linear (default) | station Lalande 21185 (2039), colony Groombridge 1618 (2044), station Sirius (2048), colonies Epsilon Eridani (2051), Tau Ceti (2052) | 351 colonies, 211 stations | (done) | 2129, 5,800 colonies | 2146, 22,000 colonies | 2161: 50,000 colonies (its most), 102,295 stations |
+| exponential, k = 2 | stations Alpha Centauri (2040), Luhman 16 (2044), Sirius (2076), Ross 614 (2080), GJ 3379 (2082), Ross 47 (2083), WISE J0521+1025 (2084), colony Pi³ Orionis (2089), … | 4 colonies, 11 stations | 96 colonies, 183 stations | 2337, 9,200 colonies | 2367, 20,600 colonies | 2416: 49,048 colonies |
+
+Since 1.33 the network has fewer of the short links that join groups (docs/JUMP_NETWORK.md,
+"Which links"), which shortcuts with exponential costs miss most: before, the Solar Empire's first
+steps there went by Barnard's Star (2051) and Ross 154 (2059) to the colony Lacaille 8760 (2079),
+over the 7.4 ly link from Ross 154 to Lacaille 8760, which the network no longer has (the two are
+joined by a detour within three jump ranges).
 
 ## On the map
 
@@ -174,7 +180,7 @@ or station, and since when.
   ones near the ball and the new ones: `own`) and after them all places within the margin of
   those, whose stars their links depend on; `computeJumpLinks` (`src/network/jumps.ts`, a local
   rule) computes the links of all of them, and `addLinks` replaces the links of the `own` places
-  with those (the others' stay). A place is outer (`outer`) until a ball holds it at least four
+  with those (the others' stay). A place is outer (`outer`) until a ball holds it at least 4.5
   jump ranges (`jumpMargin`, `LINK_RADIUS`) inside its edge, its depth computed in double
   precision.
 * `src/factions/world.ts`: the stored parameters (`localStorage`, `galactic-map:factions`).

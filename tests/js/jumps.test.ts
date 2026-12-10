@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  CONNECT_AREA,
   LINK_RADIUS,
   LinkKind,
   capacityFromLogL,
@@ -149,10 +150,10 @@ function reference(p: JumpPlaces, prm: JumpParams): string[] {
         if (x !== j && dy !== undefined && before(i, x, dx, i, j, d) && before(j, x, dy, i, j, d)) rng = false;
       }
       if (!rng) continue;
-      // a path within 1.5 ranges of the midpoint through first-round links and pairs before this one
+      // a path within CONNECT_AREA ranges of the midpoint through first-round links and pairs before this one
       const [a, b, c] = pos(p, i), [e, f, g] = pos(p, j);
       const mid = [(a + e) / 2, (b + f) / 2, (c + g) / 2];
-      const r2 = (1.5 * prm.range) ** 2;
+      const r2 = (CONNECT_AREA * prm.range) ** 2;
       const inside = (x: number) => {
         const [u, v, z] = pos(p, x);
         return (u - mid[0]) ** 2 + (v - mid[1]) ** 2 + (z - mid[2]) ** 2 <= r2;

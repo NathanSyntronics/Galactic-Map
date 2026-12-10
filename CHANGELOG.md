@@ -2,6 +2,22 @@
 
 Every round of changes that goes live raises the version by 0.01 (README, *Versions*).
 
+## 1.33 (2026-12-10)
+
+* *Connect everything in range* looks for a detour within three jump ranges of a pair (before 1.5)
+  before it adds the pair as a link, so it adds fewer links where a detour exists anyway: around the
+  Sun 2,323 of 131,234 links instead of 5,133 (1,077 would do). Its search goes out from both stars
+  at once and so takes no longer than before, with the same answer as a search from one side.
+* A star's links now depend on the stars within 4.5 jump ranges of it (before four): the margin
+  computed around the visible sphere and around a route grows by half a jump range, and a
+  faction's balls from 122 to 131 ly. The Solar Empire's region takes 253 balls instead of 315,
+  about 0.2 s each instead of 0.16 s, as long in all.
+* With exponential jump costs a faction's first steps can change where such a link is gone: the
+  Solar Empire now begins with stations at Alpha Centauri (2040), Luhman 16 (2044) and Sirius
+  (2076) and the colony Pi³ Orionis (2089), instead of stations at Barnard's Star (2051) and
+  Ross 154 (2059) and the colony Lacaille 8760 (2079): the 7.4 ly link from Ross 154 to Lacaille
+  8760 is gone (the two are joined by a detour within three jump ranges).
+
 ## 1.32 (2026-12-05)
 
 * The links of the map's jump network and of a route's corridor are computed in a background

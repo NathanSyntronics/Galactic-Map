@@ -261,8 +261,13 @@ export function closePairs(pos: ArrayLike<number>, n: number, distance: number):
 
 /** Rounds of mutual choice of the capacity links (each adds two jump ranges to LINK_RADIUS). */
 const CHOICE_ROUNDS = 2;
-/** The connect step looks for a path between a pair's places within this many jump ranges of its midpoint. */
-const CONNECT_AREA = 1.5;
+/**
+ * The connect step looks for a path between a pair's places within this many jump ranges of its
+ * midpoint, and adds the pair where there is none. The larger, the fewer links it adds beside a
+ * detour that exists anyway (a real region of 73,520 places: 5,133 at 1.5 ranges, 3,677 at 2,
+ * 2,323 at 3; at least 1,077 are needed), and beyond 2.5 the larger LINK_RADIUS.
+ */
+export const CONNECT_AREA = 3;
 /**
  * The rule is local: every link of a place depends only on the places within this many jump
  * ranges of it, so a network computed for a part of space has the links of the whole sky for the
@@ -271,10 +276,11 @@ const CONNECT_AREA = 1.5;
  * (2); a place's capacity left after it on its links (2); a second-round choice on the capacity
  * left of the candidates (3), a second-round link on both places' choices (4). The connect step:
  * the RNG test looks within the pair (1); the path search stays within CONNECT_AREA of the
- * midpoint (2 from either place) and uses first-round links there (2 more): 4. Nobody alone
+ * midpoint (CONNECT_AREA + 0.5 from either place) and uses the first-round links between places
+ * there, which depend on the places within one range of them: CONNECT_AREA + 1.5. Nobody alone
  * (without connect): a place's first-round links (2), from its nearest candidate's side 3.
  */
-export const LINK_RADIUS = 4;
+export const LINK_RADIUS = Math.max(2 * CHOICE_ROUNDS, CONNECT_AREA + 1.5);
 
 /**
  * Links of the jump network (docs/JUMP_NETWORK.md, "Which links"). The time grows with the
@@ -416,8 +422,9 @@ export function computeJumpLinks(places: JumpPlaces, params: JumpParams): JumpLi
     // two pairs before it that join its places), so the network connects what the range connects;
     // a place without links gets its nearest neighbour.
     const r2 = (CONNECT_AREA * params.range) ** 2;
+    // (marks of the path search: 2j on u's side, 2j + 1 on v's)
     const stamp = new Int32Array(n).fill(-1);
-    const queue = new Int32Array(n);
+    const qa = new Int32Array(n), qb = new Int32Array(n);
     for (let j = 0; j < m; j++) {
       if (linked[j]) continue;
       const u = cu[j], v = cv[j], dj = d[j];
@@ -441,25 +448,35 @@ export function computeJumpLinks(places: JumpPlaces, params: JumpParams): JumpLi
       }
       if (!rng) continue;
       const mx = (px[u] + px[v]) / 2, my = (py[u] + py[v]) / 2, mz = (pz[u] + pz[v]) / 2;
-      let head = 0, tail = 0;
+      // the path search goes out from both places at once, always on the side with fewer places
+      // waiting: they are connected once one side reaches a place of the other, and not if a side
+      // runs out of places first (the same answer as a search from one side, with fewer places)
+      const ownU = 2 * j, ownV = ownU + 1;
+      let ha = 0, ta = 0, hb = 0, tb = 0;
+      qa[ta++] = u;
+      stamp[u] = ownU;
+      qb[tb++] = v;
+      stamp[v] = ownV;
       let found = false;
-      queue[tail++] = u;
-      stamp[u] = j;
-      while (head < tail && !found) {
-        const x = queue[head++];
+      while (!found && ha < ta && hb < tb) {
+        const fromU = ta - ha <= tb - hb;
+        const x = fromU ? qa[ha++] : qb[hb++];
+        const own = fromU ? ownU : ownV, other = fromU ? ownV : ownU;
         for (let i = start[x], e = start[x + 1]; i < e; i++) {
           const q = adj[i];
           if (round[q] !== 1 && !(d[q] < dj || (d[q] === dj && before(cu[q], cv[q], d[q], u, v, dj)))) continue;
           const y = partner(q, x);
-          if (stamp[y] === j) continue;
-          const dx = px[y] - mx, dy = py[y] - my, dz = pz[y] - mz;
-          if (dx * dx + dy * dy + dz * dz > r2) continue;
-          if (y === v) {
+          const sy = stamp[y];
+          if (sy === own) continue;
+          if (sy === other) {
             found = true;
             break;
           }
-          stamp[y] = j;
-          queue[tail++] = y;
+          const dx = px[y] - mx, dy = py[y] - my, dz = pz[y] - mz;
+          if (dx * dx + dy * dy + dz * dz > r2) continue;
+          stamp[y] = own;
+          if (fromU) qa[ta++] = y;
+          else qb[tb++] = y;
         }
       }
       if (!found) link(j, LinkKind.CONNECT);

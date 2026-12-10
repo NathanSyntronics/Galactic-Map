@@ -302,21 +302,21 @@ describe('keeping a network while zooming', () => {
   const o = { x: 0, y: 0, z: 0 };
 
   it('serves a smaller radius until its region is 1.5 times the needed one', () => {
-    // computed at radius 160: region 160 + 36 (the margin: four jump ranges)
-    const n = net(196);
+    // computed at radius 160: region 160 + 40.5 (the margin: 4.5 jump ranges)
+    const n = net(200.5);
     expect(networkServes(n, o, 160)).toBe(true);
     expect(networkServes(n, o, 120)).toBe(true);
-    expect(networkServes(n, o, 95)).toBe(true);
-    // 196 > 1.5 * (94 + 36)
-    expect(networkServes(n, o, 94)).toBe(false);
+    expect(networkServes(n, o, 94)).toBe(true);
+    // 200.5 > 1.5 * (93 + 40.5)
+    expect(networkServes(n, o, 93)).toBe(false);
   });
 
   it('does not serve a larger radius, a moved centre or an incomplete network', () => {
-    expect(networkServes(net(56), o, 21)).toBe(false);
-    expect(networkServes(net(56), o, 20)).toBe(true);
-    expect(networkServes(net(196), { x: 30, y: 0, z: 0 }, 150)).toBe(false);
-    expect(networkServes(net(196, 'detail'), o, 120)).toBe(false);
-    expect(networkServes(net(196, 'places'), o, 120)).toBe(false);
+    expect(networkServes(net(60.5), o, 21)).toBe(false);
+    expect(networkServes(net(60.5), o, 20)).toBe(true);
+    expect(networkServes(net(200.5), { x: 30, y: 0, z: 0 }, 150)).toBe(false);
+    expect(networkServes(net(200.5, 'detail'), o, 120)).toBe(false);
+    expect(networkServes(net(200.5, 'places'), o, 120)).toBe(false);
     expect(networkServes(null, o, 20)).toBe(false);
   });
 });

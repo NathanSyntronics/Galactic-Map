@@ -298,22 +298,23 @@ specified in [`docs/JUMP_NETWORK.md`](docs/JUMP_NETWORK.md):
      capacity (in the second round among those with capacity left); a pair that both pick becomes
      a link. With `h > 0` big stars are popular and become hubs.
   3. *Connect everything in range* then adds short links between neighbours that are not yet
-     connected near each other, so that every star the range can connect is connected (without
-     it, a place without a first-round link gets one to its nearest neighbour).
+     connected near each other (within three jump ranges of the pair), so that every star the
+     range can connect is connected (without it, a place without a first-round link gets one to
+     its nearest neighbour).
 
-  The rule is local: a star's links depend only on the stars within four jump ranges of it, never
+  The rule is local: a star's links depend only on the stars within 4.5 jump ranges of it, never
   on the part of space computed or the order in which the data arrived, so the map, routes and
   factions all have the same links (docs/JUMP_NETWORK.md).
 * **Region.** The network is computed from the stars within the visible radius plus a margin of
-  four jump ranges around the view centre, so every link inside the visible sphere is that of the
+  4.5 jump ranges around the view centre, so every link inside the visible sphere is that of the
   whole sky, wherever the view is. The stars of the margin are loaded only when all of them fit the detail
   level's point budget, so the network never thins out the stars in the visible sphere. More
   than 150,000 places or 1.5 million candidate pairs are not computed, and neither is a region
   whose stars do not all fit the detail level (the settings then ask for a smaller radius); with
-  the default detail level this allows radii up to about 225 ly. The links are computed in a
+  the default detail level this allows radii up to about 220 ly. The links are computed in a
   background thread (the map shows the last network meanwhile): the default view (20 ly) takes
-  about 15 ms, 100 ly about 50 ms, 200 ly about 0.2–0.5 s, of which the main thread needs about a
-  third (grouping the stars, drawing); a slow computation waits until the view rests. Zooming in computes nothing while the computed region still holds the one the view
+  about 10–90 ms, 100 ly about 75 ms, 200 ly about 0.25–0.6 s, of which the main thread needs
+  about a third (grouping the stars, drawing); a slow computation waits until the view rests. Zooming in computes nothing while the computed region still holds the one the view
   needs, until it is 1.5 times as large; zooming out computes once the zoom pauses.
 * **Display.** Lines coloured by their length (or in the stars' colours, or one teal) end at the
   edge of the visible sphere, fading out like the stars, and get fainter when many stars are in

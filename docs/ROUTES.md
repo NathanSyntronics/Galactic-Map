@@ -59,7 +59,7 @@ around the straight line from start to destination:
 * **Search corridor:** the places within distance `w` of the segment start–destination take
   part in the path search. `w` starts at `2 · jumpRange`.
 * **Network corridor:** the network itself is computed from the shown stars within
-  `w + 4 · jumpRange` of the segment, the same margin the view network uses (the link rule is
+  `w + 4.5 · jumpRange` of the segment, the same margin the view network uses (the link rule is
   local, docs/JUMP_NETWORK.md). Links between places of the search corridor are then exactly those
   of the whole sky, the same as in the network drawn around the view centre.
 * **Widening:** if there is no path inside the search corridor, `w` is doubled and the search
@@ -182,7 +182,9 @@ The pure core (no three.js, no DOM; tests in `tests/js/route.test.ts` and `tests
 
 `npm run bench:route` (`tools/bench-route.mjs`), Node 22 in the 4-core container, default
 network settings (9 ly, links 2 / 6 / 12, prefer big stars 1, connect on). Times in ms, varying
-by about ±30 % between runs.
+by about ±30 % between runs. Measured when the route planning was written (October 2026), with
+the link rule and margin of that time (three jump ranges: the network width is `w + 27` ly); since
+1.33 the margin is 4.5 ranges (`w + 40.5` ly), so the corridor networks hold more places.
 
 **Synthetic corridor**, 500 ly, uniform 0.003 places per ly³ (about the density within 200 ly of
 the Sun), luminosities of a rough solar-neighbourhood mix:

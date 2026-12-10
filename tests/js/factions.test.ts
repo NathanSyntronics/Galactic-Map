@@ -85,7 +85,7 @@ const EXP2 = { exp: true, k: 2 };
 
 const luminosity: CapacityRule = { by: 'luminosity', faint: 3, sun: 7, bright: 12 };
 /** Short jumps, so that small test regions hold several balls. */
-const PARAMS: JumpParams = { range: 2.5, hub: 1, kSun: 7, connect: true };
+const PARAMS: JumpParams = { range: 2.2, hub: 1, kSun: 7, connect: true };
 /** Node keys: 1 for 'r', then the fields' nodes n0, n1, … */
 const nodeKey = (path: string) => (path === 'r' ? 1 : 2 + Number(path.slice(1)));
 
@@ -478,9 +478,9 @@ describe('faction regions', () => {
       const d = Math.hypot(region.positions[3 * p] - ball.x, region.positions[3 * p + 1] - ball.y, region.positions[3 * p + 2] - ball.z);
       expect(region.outer[p]).toBe(ball.r - d < M ? 1 : 0);
     }
-    expect(ballRadius(9)).toBe(122);
+    expect(ballRadius(9)).toBe(131);
     expect(ballRadius(4)).toBe(100);
-    expect(ballRadius(40)).toBe(370);
+    expect(ballRadius(40)).toBe(410);
   });
 
   it('grows ball by ball: the links of inner places stay, the network connects what the range connects', () => {
@@ -488,7 +488,7 @@ describe('faction regions', () => {
     // (jumps short enough to leave some stars apart)
     const params = { ...PARAMS, range: 1.9 };
     const make = () => {
-      const region = new FactionRegion(params.range, def, nodeKey, 20);
+      const region = new FactionRegion(params.range, def, nodeKey, 21);
       let ball = region.firstBall({ x: 20, y: 35, z: 6 });
       const seen: string[][] = [];
       for (let k = 0; k < 8; k++) {
@@ -514,7 +514,7 @@ describe('faction regions', () => {
     expect(make().seen).toEqual(seen);
 
     // check each step again with the links of inner places noted
-    const check = new FactionRegion(params.range, def, nodeKey, 20);
+    const check = new FactionRegion(params.range, def, nodeKey, 21);
     const stay = new Map<number, string>();
     const linksOf = (r: FactionRegion) => {
       const own: string[][] = Array.from({ length: r.count }, () => []);
@@ -536,7 +536,7 @@ describe('faction regions', () => {
     expect(keyLinks(check.links, check.keys)).toEqual(seen[seen.length - 1]);
     // and after every ball, the network is exactly the one computed for the region's places at once
     // (the links do not depend on the order in which the balls came)
-    const atOnce = new FactionRegion(params.range, def, nodeKey, 20);
+    const atOnce = new FactionRegion(params.range, def, nodeKey, 21);
     for (const ball of region.balls) {
       addBall(atOnce, ball, nodes, params);
       const n = atOnce.count;
@@ -651,11 +651,12 @@ describe('faction regions', () => {
   });
 
   it('takes a place a hair less deep than the margin inside with the next ball', () => {
-    // range 9: margin 36, balls of 122 ly. Stars along x every 4.5 ly, and one at x = 86, y = 0.01
-    // (as float32): 35.9999994 ly deep in the first ball, outer (a depth kept as float32 reads 36)
+    // range 9: margin 40.5, balls of 131 ly. Stars along x every 4.5 ly, and one at x = 90.5,
+    // y = 0.01 (as float32): 40.4999994 ly deep in the first ball, outer (a depth kept as float32
+    // reads 40.5)
     const stars: Star[] = [];
     for (let x = 0; x <= 270; x += 4.5) stars.push({ x, logL: 0 });
-    stars.push({ x: 86, y: Math.fround(0.01), logL: 0 });
+    stars.push({ x: ballRadius(9) - jumpMargin(9), y: Math.fround(0.01), logL: 0 });
     const src = source('r', stars);
     // only the stars beyond 100 ly are settled, so the search goes out along the row
     src.data.spec.set(stars.map((s) => (s.x > 100 ? 42 : 255)));
@@ -924,7 +925,7 @@ describe('faction regions', () => {
     src.data.spec[g] = 42;
     src.data.spec[g + 1] = 63;
     const fdef: FactionDef = { ...def, targets: ['G'], singleOnly: true, incomeStep: 1 };
-    const region = new FactionRegion(PARAMS.range, fdef, nodeKey, 20);
+    const region = new FactionRegion(PARAMS.range, fdef, nodeKey, 21);
     addBall(region, region.firstBall({ x: 0, y: 0, z: 0 }), [src]);
     const p = region.placeOfStar('r', g);
     expect(region.target[p]).toBe(1);

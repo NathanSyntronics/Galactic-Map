@@ -105,9 +105,9 @@ describe('corridor widths', () => {
     expect(() => corridorWidths(NaN)).toThrow(RangeError);
   });
 
-  it('add the network margin of four ranges', () => {
-    expect(networkWidth(18, 9)).toBe(54);
-    expect(networkWidth(128, 9)).toBe(164);
+  it('add the network margin of 4.5 ranges', () => {
+    expect(networkWidth(18, 9)).toBe(58.5);
+    expect(networkWidth(128, 9)).toBe(168.5);
   });
 });
 
@@ -368,7 +368,7 @@ describe('route planning with widening', () => {
     });
     expect(plan.status).toBe('found');
     if (plan.status !== 'found') return;
-    expect(asked).toEqual([[18, 54], [36, 72]]);
+    expect(asked).toEqual([[18, 58.5], [36, 76.5]]);
     expect(plan.tried).toEqual([18, 36]);
     expect(plan.route.width).toBe(36);
     expect(plan.route.path.jumps).toBe(15);
