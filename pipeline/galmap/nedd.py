@@ -34,9 +34,10 @@ log = logging.getLogger(__name__)
 NEDD_URL = "https://ned.ipac.caltech.edu/Archive/Distances/NED30.5.1-D-17.1.2-20200415.csv"
 #: HyperLEDA's SQL interface (the Lyon site's mirror at the Observatoire de Haute-Provence)
 LEDA_URL = "http://atlas.obs-hp.fr/hyperleda/fG.cgi"
-#: how often a request to HyperLEDA is asked again: its server has not answered requests from
-#: cloud servers at all since 10 December 2026 (before, it refused them), and waiting half an
-#: hour for it in every run is no use; the answers so far are cached and a later run goes on
+#: how often a request to HyperLEDA is asked again: at times its server does not answer requests
+#: from cloud servers at all (10 December 2026; at other times it refuses them at once), and
+#: waiting half an hour for it in every run is no use; the answers so far are cached and a later
+#: run goes on
 LEDA_RETRIES = 2
 CACHE = CACHE_DIR / "galaxies"
 #: the website's data directory (env GALMAP_SITE_DATA, set by the website workflow): HyperLEDA's

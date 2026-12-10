@@ -213,6 +213,18 @@ second; over the internet, loading the data takes most of the time. A Sun–Bete
   8,296 stars in the selection, against 3,473 with DR3; every star of the DR3 selection once.
   Before (DR3's query on DR4, without the binaries): 506 of 4,688 stars of DR3's query without a
   DR4 counterpart in the selection, 394 of them binaries.
+* The whole download (CI, 10 December 2026, three workers): the main query's 512 pieces over two
+  runs (1.35: 103 pieces in 26 min; 1.36: the other 409 in about 2.5 h, many of them halved for the
+  60 s limit or a short count), the acceleration query's 256 pieces over two (1.36: 73, until the
+  archive answered "Cannot parse query" to a valid piece while its database was failing; 2.0: the
+  other 183 and the combination in 80 min).
+* `combine_dr4` on the whole sky (2.0): 12,450,834 DR4 sources (11,579,155 from `gaia_source`,
+  871,720 with an acceleration solution), 12,315,844 with their DR3 number (62,025 by a neighbour
+  that is no probable match), 87,938 unreliable; 5 entries of 5 stars measured twice dropped; 51,970
+  stars of the DR3 selection without a DR4 counterpart by number, 161 of them found by position,
+  51,809 kept from DR3; 12,502,638 rows, 10,982,245 of them in the selection (DR3: 4.4 M).
+* The build with DR4 (2.0): 13,554,654 stars (1.36: 7,877,846; within 200 pc 2,024,189 against
+  2,024,212), 101,877 named; the build itself 235 s, as long as with DR3.
 * `combine_dr4` at full scale with synthetic rows (10.6 M + 0.9 M DR4 rows, 5.8 M DR3 rows, random
   positions; the tables written as Parquet, then read and combined in a new process): reading them
   4.4 GB at most, combining 66 s and 10.6 GB at most (1.36); with each table let go as soon as the

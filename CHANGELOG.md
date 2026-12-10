@@ -15,8 +15,9 @@ Every round of changes that goes live raises the version by 0.01 (README, *Versi
 * The Gaia archive's download goes on when the archive, while its database is failing, says it
   cannot parse a query it has answered for other pieces; a query it really cannot parse still stops
   after a few seconds.
-* A data build no longer waits half an hour for HyperLEDA, whose server has stopped answering
-  cloud servers at all; the galaxies published so far stay, as before.
+* A data build no longer waits half an hour for HyperLEDA when its server does not answer cloud
+  servers at all (at other times it refuses them at once); the galaxies published so far stay, as
+  before.
 * The changelog describes the changes without measured figures that depend on the settings
   (faction histories, link counts, timings, route results); they are kept in
   `tools/MEASUREMENTS.md`.
