@@ -245,7 +245,7 @@ def build(
     200 pc with parallaxes better than 1 % with `precise`, the 100-200 pc field with `field_bulk`,
     ESA bulk files with `bulk_files`) are derived chunk by chunk and streamed into the out-of-core
     octree writer (docs/SCALING.md). `gaia_release` ("dr3", "dr4"; default: the environment
-    variable GALMAP_GAIA_RELEASE, else DR3) is the Gaia release of the stars beyond 200 pc
+    variable GALMAP_GAIA_RELEASE, else DR4) is the Gaia release of the stars beyond 200 pc
     (docs/GAIA_DR4.md); everything else stays Gaia DR3."""
     t0 = time.time()
     rel = gaia.release(gaia_release)
@@ -457,7 +457,7 @@ def main() -> None:
     ap.add_argument("--field-bulk", action="store_true", help="the field stars through the bulk path (chunk by chunk, see docs/SCALING.md)")
     ap.add_argument("--no-precise", action="store_true", help="skip the Gaia stars beyond 200 pc with parallaxes better than 1 %%")
     ap.add_argument("--gaia-release", choices=sorted(gaia.RELEASES), default=None,
-                    help="Gaia release of the stars beyond 200 pc (default: $GALMAP_GAIA_RELEASE, else dr3; see docs/GAIA_DR4.md)")
+                    help="Gaia release of the stars beyond 200 pc (default: $GALMAP_GAIA_RELEASE, else dr4; see docs/GAIA_DR4.md)")
     ap.add_argument("--bulk-files", type=Path, default=None, help="directory of ESA GaiaSource_*.csv.gz files to add as bulk stars")
     ap.add_argument("--bulk-min-plx", type=float, default=1.0, help="bulk files: smallest parallax in mas (default 1, i.e. 1 kpc)")
     ap.add_argument("--bulk-max-rel-err", type=float, default=0.1, help="bulk files: largest relative parallax error (default 0.1)")

@@ -5,8 +5,7 @@ parallaxes are about 1.4 times, its proper motions about 2.7 times as precise. T
 it the stars beyond 200 pc with parallaxes better than 1 %. This document describes which stars
 those are, how the pipeline downloads them and how the build switches over.
 
-**State:** the build of the map's data downloads DR4 in the background, while the stars beyond
-200 pc still come from DR3. Once the download is complete, DR4 becomes the default (version 2.0).
+**State:** since version 2.0 the stars beyond 200 pc come from DR4 (before, from DR3).
 
 ## Which stars
 
@@ -41,7 +40,8 @@ those are, how the pipeline downloads them and how the build switches over.
      and Gaia rows next to a core star without Gaia astrometry join the core to be merged with it,
      as with DR3.
 * **Designations.** A star with a DR3 number is designated "Gaia DR3 …", any other one
-  "Gaia DR4 …".
+  "Gaia DR4 …". The star card names the release its values come from: the node data mark the stars
+  with DR4 values (bit 7 of the designation byte, `docs/DATA_FORMAT.md`).
 * **Epoch and zero point.** DR4's positions are at J2017.5 (`ref_epoch`); `derive.positions`
   moves them to J2016.0, the epoch of the tiles. The parallax zero point is DR4's own
   `tentative_parallax_bias` (where missing, the median of the others); the stars kept from DR3
@@ -57,7 +57,9 @@ those are, how the pipeline downloads them and how the build switches over.
   its sources (the anonymous service cuts large results off without saying so). A piece with too
   many sources is halved, and so is one the archive stops at its time limit: anonymous queries
   may compute for 60 s, also asynchronous ones, and the archive answers 408. A query the archive
-  cannot parse (400) fails at once instead of being asked again for an hour.
+  says it cannot parse (400) fails after three such answers instead of being asked again for an
+  hour, unless the archive has answered another piece of the same query: it has given that answer
+  to valid queries while its database was failing, and the piece is then asked again.
 * Three pieces are asked for at once (`GALMAP_GAIA_WORKERS`). Each piece is written to the cache
   whole or not at all, so a run that is stopped leaves no piece that looks complete.
 * **Deadline.** No new piece is started after `GALMAP_DOWNLOAD_DEADLINE` (Unix time; the workflow
@@ -67,9 +69,9 @@ those are, how the pipeline downloads them and how the build switches over.
   queries' rows, one per DR4 source (`reduce_dr4`); `gaia_dr4_precise.parquet` the combined table
   the build reads (`combine_dr4`). The pieces are kept in `dr4_precise_parts` and
   `dr4_precise_acc_parts` until a query is complete. The DR3 cache stays as it is.
-* While the build takes DR3, `python -m galmap.prefetch` downloads DR4 last, for the switch. A build
-  with DR4 whose download is not complete yet takes DR3 for that run, with a warning on the run's
-  page, so that the site can always be built.
+* A build with DR4 whose download is not complete yet takes DR3 for that run, with a warning on the
+  run's page, so that the site can always be built. While a build takes DR3 (`GAIA_RELEASE` set to
+  `dr3`), `python -m galmap.prefetch` downloads DR4 last, so that it is ready for the switch back.
 
 ## Switching
 

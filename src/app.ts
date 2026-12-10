@@ -4,7 +4,7 @@ import { medianJump, tourStart } from './controls/tour';
 import { LABELLED_RADIUS, PRECISE_PX, SPRITE_CORE, labelledWins, pickScore } from './controls/pick';
 import { TapDetector } from './controls/tap';
 import { AttributeStore, valueLabel, type ChangeKind } from './data/attributes';
-import { Flag, designationOf, setVelocityScale, spectralClassOf, type NodeData } from './data/format';
+import { Flag, designationOf, gaiaDr4Of, setVelocityScale, spectralClassOf, type NodeData } from './data/format';
 import { hitSet, scanStars, sphereNodes, starMatcher, starsCsv, type FilterCriteria, type FilterHit } from './data/filter';
 import { DEFAULT_VELOCITY_SCALE, moveTo, starCoord, starPosition, yearsSinceEpoch, type MovingPoint } from './data/motion';
 import { decodeCsv } from './data/csv';
@@ -2455,6 +2455,7 @@ export class App {
       logL: d.logL[i],
       teff: d.teff[i],
       flags: d.flags[i],
+      gaiaDr4: gaiaDr4Of(d, i),
       distErr: d.distErr[i],
       spec: d.spec[i],
       specType: d.spectralTypes.get(i) ?? null,

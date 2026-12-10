@@ -17,6 +17,8 @@ export interface StarInfo {
   logL: number;
   teff: number;
   flags: number;
+  /** Its Gaia values are from Gaia DR4 (else, where it has any, from DR3). */
+  gaiaDr4?: boolean;
   distErr: number;
   spec: number;
   specType: string | null;
@@ -373,7 +375,7 @@ export class InfoPanel {
         row(t('system'), `${localName(info.system.nameEn, info.system.nameDe)} (${info.system.members} ${t('systemMembers')})`);
       }
       if (info.alt.length) row(t('otherNames'), info.alt.join(' · '));
-      row(t('source'), sourceText(info.flags));
+      row(t('source'), sourceText(info.flags, info.gaiaDr4 === true));
       this.root.appendChild(dl);
     } else if (tab === 'attributes') {
       this.root.appendChild(this.editing ? this.attributeForm(info, target) : this.attributeList(info, target));
@@ -588,13 +590,13 @@ export class InfoPanel {
   }
 }
 
-function sourceText(flags: number): string {
+function sourceText(flags: number, gaiaDr4: boolean): string {
   const s: string[] = [];
   if (flags & Flag.SRC_CENSUS20) s.push(t('srcCensus20'));
   if (flags & Flag.SRC_GCNS) s.push('Gaia GCNS');
   if (flags & Flag.SRC_ATHYG) s.push('AT-HYG');
   if (flags & Flag.SRC_HYG) s.push('HYG');
-  if (flags & Flag.SRC_GAIA) s.push('Gaia DR3');
+  if (flags & Flag.SRC_GAIA) s.push(gaiaDr4 ? 'Gaia DR4' : 'Gaia DR3');
   if (flags & Flag.SRC_EXOPLANET) s.push('NASA Exoplanet Archive');
   return s.join(', ') || '–';
 }

@@ -29,7 +29,7 @@ def clustered_stars(n=60000, seed=5):
     logl[unknown] = np.nan
     df["absmag"], df["logl"] = absmag, logl
     df["teff"] = rng.uniform(2500, 30000, n)
-    df["flags"] = Flag.SRC_GAIA
+    df["flags"] = np.where(np.arange(n) % 3 == 0, Flag.SRC_GAIA | Flag.GAIA_DR4, Flag.SRC_GAIA)
     df["dist_err"] = rng.uniform(0, 0.3, n)
     df["spec_code"] = 255
     df["spect"] = [("M3V" if k % 7 == 0 else None) for k in range(n)]

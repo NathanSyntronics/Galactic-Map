@@ -32,6 +32,20 @@ class QueryRejected(SourceError):
     """A TAP service cannot parse the query: asking again would fail the same way."""
 
 
+#: a query the service says it cannot parse is asked this often in all before it fails (the Gaia
+#: archive gave that answer to valid queries while its database was failing, 10 December 2026),
+#: unless the service has answered a query of the same form before: then it is asked again like
+#: any query that failed
+REJECT_TRIES = 3
+#: the forms (_form) of the queries the services have answered in this run
+_ANSWERED: set[str] = set()
+
+
+def _form(query: str) -> str:
+    """A query's text without its numbers: the pieces of a range query share it."""
+    return re.sub(r"\d+", "#", " ".join(query.split()))
+
+
 def _rejection(r) -> str | None:
     """The service's message when it cannot parse the query (an answer 400 with "Cannot parse"; the
     Gaia archive also answers 400 now and then to a query it ran a minute before, which a retry fixes)."""
@@ -154,12 +168,15 @@ def tap_sync(
     pauses in all): an overloaded archive (the ESA Gaia archive refused most queries with 503 for
     stretches of half an hour in November 2026) gets time to recover before the build gives up. With `mirrors` the attempts take turns
     between the service and its mirrors (SIMBAD at the CfA when the CDS is down). A query the
-    service cannot parse fails at once (QueryRejected), and so does an answer with a status in
-    `no_retry`, which the caller handles itself (the Gaia archive stops anonymous queries after
-    60 s with 408: gaia._fetch_range asks for smaller pieces instead)."""
+    service says it cannot parse fails after REJECT_TRIES such answers (QueryRejected), unless
+    the service has answered a query of the same form before; an answer with a status in
+    `no_retry` fails at once, as the caller handles it itself (the Gaia archive stops anonymous
+    queries after 60 s with 408: gaia._fetch_range asks for smaller pieces instead)."""
     data = {"REQUEST": "doQuery", "LANG": "ADQL", "FORMAT": fmt, "QUERY": query}
     if maxrec is not None:
         data["MAXREC"] = str(maxrec)
+    form = _form(query)
+    rejections = 0
     delay = 3.0
     for attempt in range(retries + 1):
         try:
@@ -167,12 +184,18 @@ def tap_sync(
             r = session().post(service.rstrip("/") + "/sync", data=data, timeout=(CONNECT_TIMEOUT, timeout))
             rejected = _rejection(r)
             if rejected:
-                raise QueryRejected(f"TAP query rejected by {service}: {rejected}")
+                rejections += 1
+                text = f"TAP query rejected by {service}: {rejected}"
+                if rejections >= REJECT_TRIES and form not in _ANSWERED:
+                    raise QueryRejected(text)
+                raise SourceError(text)  # (asked again below)
             r.raise_for_status()
             text = r.content.decode("utf-8")
             if text.lstrip().startswith("<?xml") or "<VOTABLE" in text[:500]:
                 raise SourceError(f"TAP error: {text[:500]}")
-            return pd.read_csv(io.StringIO(text), dtype=str, keep_default_na=False)
+            df = pd.read_csv(io.StringIO(text), dtype=str, keep_default_na=False)
+            _ANSWERED.add(form)
+            return df
         except (requests.RequestException, RuntimeError) as err:
             status = getattr(getattr(err, "response", None), "status_code", None)
             if attempt == retries or status in no_retry or isinstance(err, QueryRejected):

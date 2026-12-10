@@ -342,6 +342,8 @@ def field_rows(new: pd.DataFrame, plx: np.ndarray, err: np.ndarray) -> pd.DataFr
     if "dr4_source_id" in new:
         dr4 = new["dr4_source_id"].astype("Int64")
         rows["gaia_dr4"] = pd.array(dr4.where(sid.lt(0).fillna(True).to_numpy()), dtype="Int64")
+        # the values of a row with a DR4 number are DR4's (the others are DR3 stars kept as they are)
+        rows["src"] = np.where(dr4.ge(0).fillna(False).to_numpy(bool), Flag.SRC_GAIA | Flag.GAIA_DR4, Flag.SRC_GAIA)
     return rows
 
 

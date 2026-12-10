@@ -183,7 +183,7 @@ without copying once the blob is in its own `ArrayBuffer`.
 | 10  | `SUN`             | the Sun                                                         |
 | 11  | `GIANT`           | luminosity class I–III (giant / supergiant)                     |
 | 12  | `VARIABLE`        | known variable star                                             |
-| 13  | `SRC_GAIA`        | Gaia DR3 star of no other catalogue: the field between 100 and 200 pc (parallax better than 10 %), or beyond 200 pc with a parallax better than 1 % |
+| 13  | `SRC_GAIA`        | Gaia star of no other catalogue: the field between 100 and 200 pc (parallax better than 10 %), or beyond 200 pc with a parallax better than 1 % (its values from Gaia DR3 or DR4, see `desigCat`) |
 | 14  | `SRC_EXOPLANET`   | planet host from the NASA Exoplanet Archive (no other catalogue; see docs/PLANETS.md) |
 | 15  | `RV_KNOWN`        | the velocity includes a measured radial velocity (own or its system's); without it the star moves only across the line of sight |
 
@@ -199,7 +199,9 @@ part of the spectral subclass (0–9; 0 if unknown) and class is:
 #### desigCat / desigId
 
 The *primary designation* is the best catalogue designation of the star (used
-as stable key and as label when the star has no name).
+as stable key and as label when the star has no name). The low seven bits of `desigCat` are its
+catalogue code (below); bit 7 (`0x80`) says that the star's Gaia values (position, parallax,
+proper motion, photometry) are from Gaia DR4 rather than DR3 (docs/GAIA_DR4.md).
 
 | code | catalogue    | payload                                                   | rendered as                 |
 |-----:|--------------|-----------------------------------------------------------|-----------------------------|

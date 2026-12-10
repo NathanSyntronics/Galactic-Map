@@ -2,6 +2,25 @@
 
 Every round of changes that goes live raises the version by 0.01 (README, *Versions*).
 
+## 2.00 (2026-12-10)
+
+* The stars beyond 200 pc come from Gaia DR4, whose parallaxes are about 1.4 times and whose proper
+  motions about 2.7 times as precise: many more stars there have distances better than 1 %, and the
+  map shows them. Binaries, which DR4 gives solutions of their own (an orbit or an acceleration),
+  are among them, as are the stars of DR4's other pipelines, and every star is on the map once. A
+  star keeps its "Gaia DR3 …" designation, and with it its names, planets and imported attributes;
+  a star DR3 did not have is designated "Gaia DR4 …". A star that DR4 measures worse (beyond the
+  1 % limit) or not at all stays, with its earlier values (docs/GAIA_DR4.md).
+* A star's card names the Gaia release its values come from.
+* The Gaia archive's download goes on when the archive, while its database is failing, says it
+  cannot parse a query it has answered for other pieces; a query it really cannot parse still stops
+  after a few seconds.
+* A data build no longer waits half an hour for HyperLEDA, whose server has stopped answering
+  cloud servers at all; the galaxies published so far stay, as before.
+* The changelog describes the changes without measured figures that depend on the settings
+  (faction histories, link counts, timings, route results); they are kept in
+  `tools/MEASUREMENTS.md`.
+
 ## 1.36 (2026-12-10)
 
 * The Gaia DR4 download goes on after an error answer that the Gaia archive gives now and then to
@@ -33,25 +52,19 @@ Every round of changes that goes live raises the version by 0.01 (README, *Versi
 ## 1.33 (2026-12-10)
 
 * *Connect everything in range* looks for a detour within three jump ranges of a pair (before 1.5)
-  before it adds the pair as a link, so it adds fewer links where a detour exists anyway: around the
-  Sun 2,323 of 131,234 links instead of 5,133 (1,077 would do). Its search goes out from both stars
-  at once and so takes no longer than before, with the same answer as a search from one side.
+  before it adds the pair as a link, so it adds fewer links where a detour exists anyway. Its search
+  goes out from both stars at once and so takes no longer than before, with the same answer as a
+  search from one side.
 * A star's links now depend on the stars within 4.5 jump ranges of it (before four): the margin
   computed around the visible sphere and around a route grows by half a jump range, and a
-  faction's balls from 122 to 131 ly. The Solar Empire's region takes 253 balls instead of 315,
-  about 0.2 s each instead of 0.16 s, as long in all.
-* With exponential jump costs a faction's first steps can change where such a link is gone: the
-  Solar Empire now begins with stations at Alpha Centauri (2040), Luhman 16 (2044) and Sirius
-  (2076) and the colony Pi³ Orionis (2089), instead of stations at Barnard's Star (2051) and
-  Ross 154 (2059) and the colony Lacaille 8760 (2079): the 7.4 ly link from Ross 154 to Lacaille
-  8760 is gone (the two are joined by a detour within three jump ranges).
+  faction's balls by a jump range (so there are fewer of them, each taking a little longer).
+* With exponential jump costs a faction's first steps can change where such a link is gone.
 
 ## 1.32 (2026-12-05)
 
 * The links of the map's jump network and of a route's corridor are computed in a background
   thread, as a faction's were already: the map goes on meanwhile and shows the last network until
-  the new one is there. The main thread now needs about a third of the time (150 ly: about 30 ms
-  of 0.1 s; 200 ly: 60–75 ms).
+  the new one is there. The main thread now needs much less time for it.
 
 ## 1.31 (2026-12-05)
 
@@ -59,22 +72,17 @@ Every round of changes that goes live raises the version by 0.01 (README, *Versi
   space computed or the order in which it was: a star's links depend only on the stars within four
   jump ranges of it (docs/JUMP_NETWORK.md, "Which links"). The map, routes and the factions'
   regions have the same links wherever they overlap, and a faction's region grown ball by ball
-  has exactly the network computed for it at once (around the Sun in 2110 all 186,283 links; before,
-  a few differed, some of them deep inside the region).
+  has exactly the network computed for it at once (before, a few links differed, some of them deep
+  inside the region).
   * The capacity links are chosen in two rounds of mutual choice (each star picks the partners it
     likes best, by the same weighted distance as before; a pair that both pick becomes a link)
-    instead of greedily over the whole region. 97 % of the links are the ones chosen before, and
-    there are about as many in all.
+    instead of greedily over the whole region. Most links are the ones chosen before.
   * *Connect everything in range* adds short links between neighbours that are not yet connected
-    near each other (around the Sun about 5,100 of 134,000 links, where the fewest possible, about
-    560, joined the groups before); without it, a star without a first-round link gets one to its
-    nearest neighbour.
+    near each other (more than the fewest that would join the groups, which it added before);
+    without it, a star without a first-round link gets one to its nearest neighbour.
   * The margin computed around the visible sphere and around a route grows from three to four jump
-    ranges, and a faction's balls from 104 to 122 ly (so there are fewer of them). The map's network
-    takes about half as long again (100 ly: 0.05–0.15 s; up to about 225 ly).
-* The Solar Empire now has 320 colonies in 2100 and reaches its most colonies, 50,000, in 2162
-  (before: 353, and it ended in 2161 with 49,865); with exponential jump costs its first jumps lead
-  to Barnard's Star and Ross 154, and it ends in 2402.
+    ranges, and a faction's balls by two jump ranges (so there are fewer of them). The map's network
+    takes longer to compute.
 
 ## 1.30 (2026-12-05)
 
@@ -115,7 +123,6 @@ Every round of changes that goes live raises the version by 0.01 (README, *Versi
   added no longer stops the simulation of all factions: that region grows no more, and its faction
   settles what is left within it.
 * A star's card shows a faction's new name at once.
-* The Solar Empire alone now ends in 2161 with 49,865 colonies.
 * The data build asks the Gaia archive again, in halves, for a piece of a table that comes back
   short (the archive cut some off on 4 December, which stopped the build of 1.27).
 * When a source of the galaxies is down or refuses, the galaxies published so far stay and the
@@ -126,13 +133,11 @@ Every round of changes that goes live raises the version by 0.01 (README, *Versi
 ## 1.27 (2026-12-03)
 
 * A faction's region is no longer a sphere of at most 500 ly around its home: it grows ball by
-  ball (104 ly each with the default jump range) wherever the faction's search reaches its edge,
-  with no limit in distance, so it follows the faction's arms. Only the links around a new ball are
-  computed (the rest of the network stays as it is), and the simulation goes on where it was
-  instead of searching again from all its systems. A region holds at most 900,000 places, as many
-  as 500 ly around the Sun, in about as much memory as before. The Solar Empire alone now settles
-  stars up to 674 ly from the Sun (2,622 colonies beyond 500 ly) and ends in 2161 with 49,677
-  colonies, when nothing is left within reach in its region.
+  ball wherever the faction's search reaches its edge, with no limit in distance, so it follows the
+  faction's arms. Only the links around a new ball are computed (the rest of the network stays as
+  it is), and the simulation goes on where it was instead of searching again from all its systems.
+  A region holds at most 900,000 places; once it has them, its faction ends when nothing is left
+  within its reach there.
 * While a region grows, the panel says how far from home it then reaches; a region with its most
   places says so (*its region has its largest size*).
 * A faction's new name or colour only draws it again. Its other parameters (and the jump costs)
@@ -143,15 +148,14 @@ Every round of changes that goes live raises the version by 0.01 (README, *Versi
 
 * A faction's region grows again as soon as its search for the next route reaches the edge, not
   only once the region is filled: the faction grows with its far-reaching arms, as in a network
-  without an edge (up to 500 ly). The Solar Empire alone reaches 500 ly with 9,400 colonies and
-  has 50,000 in 2163.
+  without an edge (up to 500 ly).
 
 ## 1.25 (2026-11-16)
 
 * A faction no longer has a fixed region: it starts in 100 ly around its home, and once nothing is
   left within reach there, its region grows by a quarter (up to 500 ly) and it goes on. It stops
   at its *most colonies* (a new parameter, 50,000 by default, in place of the region) or when
-  nothing is left within reach in 500 ly. The Solar Empire alone has 50,000 colonies in 2166.
+  nothing is left within reach in 500 ly.
 * While a region grows, the faction's simulation waits; the panel says so.
 
 ## 1.24 (2026-11-16)
@@ -169,18 +173,16 @@ Every round of changes that goes live raises the version by 0.01 (README, *Versi
   measures the stars' own light, not the thousands of faction rims, and far away a faction's star
   (only a point there) takes its faction's colour instead of a rim. Faction and filter stars below
   the level of detail are drawn fainter.
-* A faction's region can be up to 500 ly (before: 250 ly). Its network (900,000 places at 500 ly)
-  is computed while the map goes on, partly in a background worker, and needs much less memory than
-  before; the simulation also pauses within long route searches, so the map keeps running.
+* A faction's region can be up to 500 ly (before: 250 ly). Its network is computed while the map
+  goes on, partly in a background worker, and needs much less memory than before; the simulation
+  also pauses within long route searches, so the map keeps running.
 * Long faction names and figures in the legend wrap instead of being cut off.
 
 ## 1.22 (2026-11-16)
 
-* Factions no longer freeze the map at a fast clock: their simulation is several hundred times
-  faster (two factions in 150 ly regions until both are settled: about 0.1 s instead of nearly
-  three minutes), it takes at most a few milliseconds per frame and catches up over the next
-  frames (the panel says so meanwhile), and new colonies and stations are added to the drawing
-  instead of drawing all again.
+* Factions no longer freeze the map at a fast clock: their simulation is much faster, it takes at
+  most a few milliseconds per frame and catches up over the next frames (the panel says so
+  meanwhile), and new colonies and stations are added to the drawing instead of drawing all again.
 * Once a faction has settled everything within reach and all its colonies earn their maximum, its
   later years are not simulated one by one (its pool grows by the same income every year): the
   clock can run at any speed, up to two million years ahead.
@@ -210,10 +212,9 @@ Every round of changes that goes live raises the version by 0.01 (README, *Versi
   Every colony earns credits (1 in its first year, 0.2 more each year, at most 100; the Sun from
   2027), and the pool pays for the jumps of the cheapest route to the next F, G or K single star
   (exponential costs, k = 2): a station on every system on the way, a colony at the end. With the
-  clock at a year per second or faster you watch it spread: the first station at Alpha Centauri
-  in 2033, the first colony at Pi³ Orionis in 2067, 15 colonies by 2100, and the 150 ly region
-  settled by about 2213. Colonies get a wide rim in the faction's colour, stations a thin one, and
-  the jumps are drawn as lines. All of it can be set under Layers → Factions.
+  clock at a year per second or faster you watch it spread. Colonies get a wide rim in the
+  faction's colour, stations a thin one, and the jumps are drawn as lines. All of it can be set
+  under Layers → Factions.
 
 ## 1.18 (2026-11-16)
 
@@ -233,8 +234,7 @@ Every round of changes that goes live raises the version by 0.01 (README, *Versi
   uncertainty set to 1 %, Betelgeuse, Rigel, Deneb and the other named stars stay on the map.
 * Route costs: a new slider under the jump network sets how a jump's length counts when routes are
   compared: linear (as before), polynomial (with an exponent) or exponential (with a factor). The
-  dearer long jumps are, the more short jumps a route takes: from the Sun to Vega 7 jumps
-  linear, 9 polynomial (exponent 3), 11 exponential (factor 6). The distances shown stay the real
+  dearer long jumps are, the more short jumps a route takes. The distances shown stay the real
   ones.
 
 ## 1.16 (2026-11-16)
@@ -261,8 +261,8 @@ Every round of changes that goes live raises the version by 0.01 (README, *Versi
 
 * Filter: a new tab in the settings lists the stars around the Sun or the view centre that meet
   criteria (spectral classes, brown and white dwarfs, known or potentially habitable planets, names,
-  multiple systems, any attribute by value or range), nearest first. "All M dwarfs with planets
-  within 30 ly" gives 43 stars. The stars found get a gold rim on the map (also where the view's
+  multiple systems, any attribute by value or range), nearest first: all M dwarfs with planets
+  within 30 ly, say. The stars found get a gold rim on the map (also where the view's
   detail would leave them out), the others can be dimmed; a tap on a row flies to the star; the
   list can be exported as CSV.
 * Prepared for Gaia DR4 (due on 2 December 2026): one setting takes the stars beyond 200 pc from

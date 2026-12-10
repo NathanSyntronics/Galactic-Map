@@ -10,5 +10,6 @@
   `cd pipeline && python -m pytest -q` when the pipeline changed.
 * **Figures:** the documentation for people (README, `docs/`, `CHANGELOG.md`) describes behaviour
   and rules, not measured figures that depend on the settings, the data or the machine (faction
-  histories, link counts, timings, memory, route results). Such figures go into
-  `tools/MEASUREMENTS.md`, with the version, to trace what changes to the algorithms do.
+  histories, link counts, timings, memory, route results, filter results). Such figures go into
+  `tools/MEASUREMENTS.md`, with the version, to trace what changes to the algorithms do. The size
+  of a catalogue, or of what a version adds to the data (a catalogue's galaxies, say), may be named.

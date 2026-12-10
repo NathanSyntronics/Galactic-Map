@@ -45,7 +45,9 @@ rendering or in Node 22, with the default settings.
   1.32: about 225 ly). At 50 ly: 2,457 links with 1.32, 2,375 with 1.33.
 * 1.32 (links in a worker): 20 ly (1,700 places) 6–37 ms, main thread 2–13 ms; 100 ly (21,000)
   34–62 ms, 12–36 ms; 150 ly (54,000) about 0.1 s, 30–37 ms; 200 ly (108,000) 0.19–0.5 s,
-  60–75 ms.
+  60–75 ms: the main thread about a third of the time.
+* 1.31 (margin four ranges): about half as long again as 1.30, 100 ly 0.05–0.15 s; the place
+  limit reached at about 225 ly.
 * The point budget cuts the selection inside the region beyond about 250 ly with the default detail
   level (the place limit comes first), beyond about 150 ly with the phone default (low).
 * The level of detail with the margin, checked with the real tiles (camera at 2.2 `R`, 800 px, `R`
@@ -83,6 +85,16 @@ rendering or in Node 22, with the default settings.
   factions around the Sun and Arcturus, 1.33: regions full in 2143 and 2142, they stop around 2155
   with 57,000 colonies together, the page then taking about 0.9 GB (1.31: 2144 and 2146, 2156,
   57,000; 1.26: 52,000 within 500 ly, 0.9 GB).
+* Earlier versions (from the changelog; default parameters of the time, the Solar Empire alone):
+  1.19 (exponential costs, k = 2, a 150 ly region): the first station at Alpha Centauri in 2033,
+  the first colony at Pi³ Orionis in 2067, 15 colonies by 2100, the region settled by about 2213.
+  1.25 (regions growing by a quarter up to 500 ly): 50,000 colonies in 2166. 1.26: 500 ly reached
+  with 9,400 colonies, 50,000 colonies in 2163. 1.27 (balls of 104 ly; 900,000 places are as many
+  as 500 ly around the Sun, in about as much memory as the 500 ly region before): stars settled up
+  to 674 ly from the Sun (2,622 colonies beyond 500 ly), the end in 2161 with 49,677 colonies.
+  1.28–1.30: 353 colonies in 2100, the end in 2161 with 49,865 colonies.
+* Ball radius with the default jump range (9 ly): 104 ly until 1.30, 122 ly in 1.31 and 1.32,
+  131 ly since 1.33.
 * Simulation speed (1.22): two factions with 150 ly regions are simulated from 2027 until both
   regions are settled in about 0.1 s in all (two 250 ly regions, 35,000 systems: 0.4 s); version
   1.20 took minutes for that, as every closed place made the other faction search its whole
@@ -159,11 +171,17 @@ the result):
 * At range 7 the Sun's group has only four places (the Sun, Alpha Centauri, Barnard's Star and
   one more), none of them closer to Betelgeuse than the Sun; checked independently in Node.
 
+Route costs (1.17): Sun → Vega 7 jumps linear, 9 polynomial (exponent 3), 11 exponential (factor 6).
+
 Whole runs in the app (README, until 1.34): Sun → Vega: 7 jumps, 53 ly (25 ly in a straight line).
 Sun → Betelgeuse: 114 jumps, 772 ly (498 ly straight), found in a corridor of 36 ly from 14.5 MB of
 star data (shortest distance: 116 jumps, 766 ly). From a local server that takes about half a
 second; over the internet, loading the data takes most of the time. A Sun–Betelgeuse corridor at
 `w = 128` holds 25 MB.
+
+## Filter
+
+* 1.14: "All M dwarfs with planets within 30 ly" gave 43 stars.
 
 ## Attributes
 
@@ -195,3 +213,7 @@ second; over the internet, loading the data takes most of the time. A Sun–Bete
   8,296 stars in the selection, against 3,473 with DR3; every star of the DR3 selection once.
   Before (DR3's query on DR4, without the binaries): 506 of 4,688 stars of DR3's query without a
   DR4 counterpart in the selection, 394 of them binaries.
+* `combine_dr4` at full scale with synthetic rows (10.6 M + 0.9 M DR4 rows, 5.8 M DR3 rows, random
+  positions; the tables written as Parquet, then read and combined in a new process): reading them
+  4.4 GB at most, combining 66 s and 10.6 GB at most (1.36); with each table let go as soon as the
+  next one is made (2.0) 59 s and 7.8 GB at most in all, the same rows.

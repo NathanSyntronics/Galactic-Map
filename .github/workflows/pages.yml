@@ -26,9 +26,9 @@ jobs:
     # a slow catalogue server may take long; what is downloaded is kept in the cache for the next run
     timeout-minutes: 360
     env:
-      # the Gaia release of the stars beyond 200 pc: the repository variable GAIA_RELEASE ("dr4"
-      # once Gaia DR4 is out and `python -m galmap.sources.gaia check dr4` passes, docs/GAIA_DR4.md)
-      GALMAP_GAIA_RELEASE: ${{ vars.GAIA_RELEASE || 'dr3' }}
+      # the Gaia release of the stars beyond 200 pc: Gaia DR4 unless the repository variable
+      # GAIA_RELEASE says "dr3" (docs/GAIA_DR4.md)
+      GALMAP_GAIA_RELEASE: ${{ vars.GAIA_RELEASE || 'dr4' }}
       # the site's data directory: the galaxies (and HyperLEDA's answers) published there are
       # taken when a source of them is down or refuses (pipeline/galmap/galaxies.py, nedd.py)
       GALMAP_SITE_DATA: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/data/

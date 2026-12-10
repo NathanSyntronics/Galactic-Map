@@ -37,6 +37,16 @@ export const DesigCat = {
   HR: 5,
 } as const;
 
+/** Bit 7 of a star's designation byte: its Gaia values are from Gaia DR4 (else from DR3). */
+export const DESIG_GAIA_DR4 = 0x80;
+/** The catalogue code in a designation byte (DesigCat). */
+export const DESIG_CAT_MASK = 0x7f;
+
+/** Whether the Gaia values of star i are from Gaia DR4 (docs/DATA_FORMAT.md, desigCat). */
+export function gaiaDr4Of(node: NodeData, i: number): boolean {
+  return (node.desigCat[i] & DESIG_GAIA_DR4) !== 0;
+}
+
 /** One named star entry: [localIndex, rank, nameEn, nameDe | null, altDesignations]. */
 export type NameTuple = [number, number, string, string | null, string[]?];
 
@@ -198,7 +208,7 @@ export function decodeNode(buffer: ArrayBuffer, path: string): NodeData {
 
 /** Primary catalogue designation of star i (e.g. "HIP 70890", "Gaia DR3 5853498713190525696"). */
 export function designationOf(node: NodeData, i: number): string {
-  const cat = node.desigCat[i];
+  const cat = node.desigCat[i] & DESIG_CAT_MASK;
   const lo = node.desigId[2 * i];
   const hi = node.desigId[2 * i + 1];
   switch (cat) {

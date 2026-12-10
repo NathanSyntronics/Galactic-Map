@@ -22,9 +22,12 @@ class Flag:
     SUN = 1 << 10
     GIANT = 1 << 11
     VARIABLE = 1 << 12
-    SRC_GAIA = 1 << 13  # Gaia DR3 field star (100-200 pc), not in any other catalogue
+    SRC_GAIA = 1 << 13  # Gaia star of no other catalogue (the 100-200 pc field, the precise stars beyond)
     SRC_EXOPLANET = 1 << 14  # a planet host from the NASA Exoplanet Archive, not in any other catalogue
     RV_KNOWN = 1 << 15  # the velocity includes a measured radial velocity (its own or its system's)
+    # (the pipeline's flags only: the node data carry it as bit 7 of the designation byte, see
+    # docs/DATA_FORMAT.md) the star's Gaia values are from Gaia DR4, not DR3
+    GAIA_DR4 = 1 << 16
 
 
 class Desig:
@@ -34,6 +37,9 @@ class Desig:
     TYC = 3
     GAIA_DR3 = 4
     HR = 5
+
+    #: the bit of the designation byte in the node data that carries Flag.GAIA_DR4
+    GAIA_DR4_BIT = 0x80
 
 
 class Rank:

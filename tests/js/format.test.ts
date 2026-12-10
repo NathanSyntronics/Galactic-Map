@@ -3,7 +3,8 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
-import { DesigCat, Flag, decodeNode, designationOf, spectralClassOf } from '../../src/data/format';
+import { DesignationMap } from '../../src/data/designation';
+import { DESIG_GAIA_DR4, DesigCat, Flag, decodeNode, designationOf, gaiaDr4Of, spectralClassOf } from '../../src/data/format';
 import { Octree, selectNodes, selectWithMargin, selectionComplete, type Manifest, type OctreeNode } from '../../src/data/octree';
 
 // Fixture written by pipeline/tests/make_js_fixture.py
@@ -62,6 +63,26 @@ describe('node decoding', () => {
     expect(data.absMag[bd]).toBe(-32768);
     expect(data.distErr[bd]).toBe(255);
     expect(spectralClassOf(data.spec[bd])).toBe('T7');
+  });
+});
+
+describe('Gaia DR4 bit of the designation byte', () => {
+  it('marks Gaia DR4 values and leaves the designation as it is', () => {
+    const { data } = loadRoot();
+    const keys = [...Array(data.count).keys()];
+    const i = keys.find((k) => designationOf(data, k) === 'Gaia DR3 5853498713190525696')!;
+    const sun = keys.find((k) => data.flags[k] & Flag.SUN)!;
+    expect(keys.some((k) => gaiaDr4Of(data, k))).toBe(false);
+    const map = new DesignationMap<number>();
+    map.set('Gaia DR3 5853498713190525696', 1);
+    map.set('Sun', 2);
+    data.desigCat[i] |= DESIG_GAIA_DR4;
+    data.desigCat[sun] |= DESIG_GAIA_DR4; // (a string designation)
+    expect(gaiaDr4Of(data, i)).toBe(true);
+    expect(designationOf(data, i)).toBe('Gaia DR3 5853498713190525696');
+    expect(designationOf(data, sun)).toBe('Sun');
+    expect(map.get(data, i)).toBe(1);
+    expect(map.get(data, sun)).toBe(2);
   });
 });
 

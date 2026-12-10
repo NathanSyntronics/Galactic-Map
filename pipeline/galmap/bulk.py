@@ -127,7 +127,7 @@ def field_source(refresh: bool = False, rows: int = CHUNK_ROWS) -> Iterator[pd.D
 
 def precise_source(refresh: bool = False, rows: int = CHUNK_ROWS, release: gaia.Release | None = None) -> Iterator[pd.DataFrame]:
     """The Gaia stars beyond 200 pc with a parallax better than about 1 %, through the archive cache
-    (of Gaia DR3, or of the release `release`, default gaia.release())."""
+    (of the release `release`, default gaia.release(): Gaia DR4 unless set otherwise)."""
     yield from parquet_source(gaia.load_precise(refresh, release), rows)
 
 

@@ -37,7 +37,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from .flags import Flag
+from .flags import Desig, Flag
 from .naming import designation_text
 
 MAGIC = 0x4D4C4147
@@ -183,11 +183,14 @@ def encode_node(node: Node, cols: dict[str, np.ndarray], sys_info: dict[int, lis
     logl = _i16(cols["logl"][idx], 1000)
     teff_f = cols["teff"][idx]
     teff = np.where(np.isnan(teff_f), 0, np.clip(np.rint(teff_f), 0, 65535)).astype("<u2")
-    flags = cols["flags"][idx].astype("<u2")
+    flags_all = cols["flags"][idx].astype(np.int64)
+    flags = (flags_all & 0xFFFF).astype("<u2")
     de = cols["dist_err"][idx]
     dist_err = np.where(np.isnan(de), 255, np.clip(np.rint(de * 200), 0, 254)).astype("u1")
     spec = cols["spec_code"][idx].astype("u1")
-    desig_cat = cols["desig_cat"][idx].astype("u1")
+    cat = cols["desig_cat"][idx].astype(np.int64)
+    # (bit 7 of the designation byte: the star's Gaia values are from DR4, docs/DATA_FORMAT.md)
+    desig_cat = (cat | np.where(flags_all & Flag.GAIA_DR4, Desig.GAIA_DR4_BIT, 0)).astype("u1")
     desig_id = np.empty(2 * n, dtype="<u4")
     desig_id[0::2] = cols["desig_lo"][idx].astype(np.uint64) & 0xFFFFFFFF
     desig_id[1::2] = cols["desig_hi"][idx].astype(np.uint64) & 0xFFFFFFFF
@@ -209,7 +212,7 @@ def encode_node(node: Node, cols: dict[str, np.ndarray], sys_info: dict[int, lis
     system_id = cols["system_id"]
     spect_col = cols["spect"]
     for local, gi in enumerate(idx):
-        if desig_cat[local] == 0:
+        if cat[local] == Desig.STRING:
             s = desig_str[gi]
             if isinstance(s, str) and s:
                 d[str(local)] = s

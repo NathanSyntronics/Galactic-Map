@@ -19,6 +19,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from .flags import Desig, Flag
 from .naming import designation_text
 from .ooc import all_rows
 
@@ -55,6 +56,9 @@ def decode(blob: bytes, path: str) -> pd.DataFrame:
     vel = np.frombuffer(blob, "<i2", n * 3, offs[11]).reshape(n, 3) if offs[11] else np.full((n, 3), -32768, np.int16)
     did = np.frombuffer(blob, "<u4", 2 * n, offs[8]).astype(np.int64)
     dcat = np.frombuffer(blob, "u1", n, offs[7]).astype(np.int64)
+    # (bit 7 of the designation byte is the pipeline's Flag.GAIA_DR4: compared with the flags)
+    dr4 = np.where(dcat & Desig.GAIA_DR4_BIT, Flag.GAIA_DR4, 0)
+    dcat &= ~Desig.GAIA_DR4_BIT
     extra = json.loads(blob[offs[9] : offs[9] + offs[10]].decode("utf-8")) if offs[10] else {}
     strings = extra.get("d", {})
     keys = [
@@ -74,7 +78,7 @@ def decode(blob: bytes, path: str) -> pd.DataFrame:
             "absmag": np.frombuffer(blob, "<i2", n, offs[1]),
             "logl": np.frombuffer(blob, "<i2", n, offs[2]),
             "teff": np.frombuffer(blob, "<u2", n, offs[3]),
-            "flags": np.frombuffer(blob, "<u2", n, offs[4]),
+            "flags": np.frombuffer(blob, "<u2", n, offs[4]).astype(np.int64) | dr4,
             "dist_err": np.frombuffer(blob, "u1", n, offs[5]),
             "spec": np.frombuffer(blob, "u1", n, offs[6]),
         }

@@ -34,6 +34,10 @@ log = logging.getLogger(__name__)
 NEDD_URL = "https://ned.ipac.caltech.edu/Archive/Distances/NED30.5.1-D-17.1.2-20200415.csv"
 #: HyperLEDA's SQL interface (the Lyon site's mirror at the Observatoire de Haute-Provence)
 LEDA_URL = "http://atlas.obs-hp.fr/hyperleda/fG.cgi"
+#: how often a request to HyperLEDA is asked again: its server has not answered requests from
+#: cloud servers at all since 10 December 2026 (before, it refused them), and waiting half an
+#: hour for it in every run is no use; the answers so far are cached and a later run goes on
+LEDA_RETRIES = 2
 CACHE = CACHE_DIR / "galaxies"
 #: the website's data directory (env GALMAP_SITE_DATA, set by the website workflow): HyperLEDA's
 #: answers are published there with the galaxies (PUBLISHED), and a build whose cache lacks them
@@ -150,7 +154,7 @@ def _leda_batch(names: list[str]) -> list[tuple[int, str, float, float, str, lis
     # (a refusal is raised at once, not asked again for half an hour: HyperLEDA has refused
     # requests from cloud servers with 403 since 4 December 2026; the website then keeps the
     # galaxies it has, see galaxies.main)
-    r = request("POST", LEDA_URL, data=data, timeout=300, no_retry=(403,))
+    r = request("POST", LEDA_URL, data=data, timeout=300, retries=LEDA_RETRIES, no_retry=(403,))
     out = []
     for line in r.text.splitlines():
         if not line or line.startswith("#") or line.startswith("pgc"):

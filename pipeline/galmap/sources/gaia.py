@@ -10,10 +10,10 @@ We fetch them
 and the Hipparcos new reduction (van Leeuwen 2007) as the fallback for bright stars whose Gaia
 solution is poor.
 
-Gaia DR4 (due on 2 December 2026, docs/GAIA_DR4.md) can replace DR3 for the stars beyond 200 pc
-with parallaxes better than 1 % (GALMAP_GAIA_RELEASE=dr4 or `build --gaia-release dr4`): its
-rows are normalised to the columns of DR3 (normalise_dr4) and keep their DR3 number wherever the
-archive's dr3_neighbourhood table names a probable match, so that a star keeps its designation.
+Gaia DR4 (docs/GAIA_DR4.md) gives the stars beyond 200 pc with parallaxes better than 1 % (unless
+GALMAP_GAIA_RELEASE=dr3 or `build --gaia-release dr3`): its rows are normalised to the columns of
+DR3 (normalise_dr4) and keep their DR3 number wherever the archive's dr3_neighbourhood table names
+a probable match, so that a star keeps its designation.
 """
 
 from __future__ import annotations
@@ -134,8 +134,8 @@ RELEASE_ENV = "GALMAP_GAIA_RELEASE"
 
 
 def release(key: str | None = None) -> Release:
-    """The release named by `key`, else by the environment variable GALMAP_GAIA_RELEASE, else DR3."""
-    key = (key or os.environ.get(RELEASE_ENV) or DR3.key).strip().lower()
+    """The release named by `key`, else by the environment variable GALMAP_GAIA_RELEASE, else DR4."""
+    key = (key or os.environ.get(RELEASE_ENV) or DR4.key).strip().lower()
     if key not in RELEASES:
         raise ValueError(f"unknown Gaia release {key!r} (one of {', '.join(RELEASES)})")
     return RELEASES[key]
@@ -481,12 +481,14 @@ def load_precise(refresh: bool = False, rel: Release | None = None) -> Path:
         return out
     cache = CACHE_DIR / "gaia"
     workers = int(os.environ.get(WORKERS_ENV, DR4_WORKERS))
-    main = fetch_xmatch("precise", PRECISE_CHUNKS, refresh=refresh, rel=rel, part_post=reduce_dr4,
-                        out=cache / f"gaia_{rel.key}_precise_main.parquet", workers=workers)
-    acc = fetch_xmatch("precise_acc", ACC_CHUNKS, refresh=refresh, rel=rel, part_post=reduce_dr4,
-                       out=cache / f"gaia_{rel.key}_precise_acc.parquet", workers=workers)
-    dr3 = pd.read_parquet(load_precise(refresh, DR3))
-    combine_dr4(main, acc, dr3).to_parquet(out, index=False)
+
+    def query(name: str, chunks: int, file: str) -> pd.DataFrame:
+        return fetch_xmatch(name, chunks, refresh=refresh, rel=rel, part_post=reduce_dr4,
+                            out=cache / f"gaia_{rel.key}_{file}.parquet", workers=workers)
+
+    # (no references kept here, so that combine_dr4 frees its inputs as it goes: memory)
+    combine_dr4(query("precise", PRECISE_CHUNKS, "precise_main"), query("precise_acc", ACC_CHUNKS, "precise_acc"),
+                pd.read_parquet(load_precise(refresh, DR3))).to_parquet(out, index=False)
     return out
 
 
@@ -498,16 +500,20 @@ def combine_dr4(main: pd.DataFrame, acc: pd.DataFrame, dr3: pd.DataFrame) -> pd.
     pass the selection is bulk.PRECISE's choice, as in the build."""
     from .. import bulk  # (bulk reads this module)
 
+    n_main, n_acc = len(main), len(acc)
     t = pd.concat([main, acc], ignore_index=True).drop_duplicates("source_id")
-    dr4 = drop_duplicates(normalise_dr4(t))
+    # each table is let go as soon as the next one is made (millions of rows: memory)
+    del main, acc
+    dr4 = normalise_dr4(t)
+    del t
+    dr4 = drop_duplicates(dr4)
     keep4 = bulk.PRECISE.keep(dr4)[0]
-    dr3 = dr3.copy()
     if "parallax_zp" not in dr3 or dr3["parallax_zp"].isna().all():
-        dr3["parallax_zp"] = parallax_zero_point(dr3)
+        dr3 = dr3.assign(parallax_zp=parallax_zero_point(dr3))
     keep3 = bulk.PRECISE.keep(dr3)[0]
     out = add_dr3_coverage(dr4, dr3, keep4, keep3)
     log.info("Gaia DR4: %d rows (%d from DR4: %d from gaia_source, %d with an acceleration solution), %d of them in the selection",
-             len(out), len(dr4), len(main), len(acc), int(bulk.PRECISE.keep(out)[0].sum()))
+             len(out), len(dr4), n_main, n_acc, int(bulk.PRECISE.keep(out)[0].sum()))
     return out
 
 

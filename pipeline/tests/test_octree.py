@@ -111,6 +111,34 @@ def test_roundtrip(tmp_path: Path):
     assert search[0][0] == "Mu Cephei" and search[0][1] == "My Cephei"
 
 
+def test_gaia_dr4_bit(tmp_path: Path):
+    """Flag.GAIA_DR4 (the pipeline's flags only) is bit 7 of the designation byte in the node data."""
+    stars, gaia = make_stars(3000)
+    dr4 = np.arange(len(stars)) % 2 == 1
+    stars.loc[dr4, "flags"] = Flag.SRC_GAIA | Flag.GAIA_DR4
+    stars.loc[1, ["desig_cat", "desig_str"]] = [Desig.STRING, "Gaia DR4 1234567890"]
+    m = write_dataset(stars, None, tmp_path, sources=[], params={}, capacity=500)
+    packs = {name: (tmp_path / name).read_bytes() for name in m["packs"]}
+    checked, strings = 0, {}
+    for path, count, nbytes, mask, pack, offset in m["nodes"]:
+        c, h = node_bounds(m, path)
+        d = decode_blob(packs[m["packs"][pack]][offset : offset + nbytes], c, h)
+        cat = d["dcat"] & 0x7F
+        bit = (d["dcat"] & Desig.GAIA_DR4_BIT) != 0
+        gid = d["did"][0::2].astype(np.int64) + (d["did"][1::2].astype(np.int64) << 32)
+        for i in range(count):
+            if cat[i] == Desig.GAIA_DR3:
+                j = int(np.nonzero(gaia == gid[i])[0][0])
+                assert bit[i] == dr4[j]
+                assert d["flags"][i] == int(stars.loc[j, "flags"]) & 0xFFFF
+                checked += 1
+        for k, v in d["extra"].get("d", {}).items():
+            strings[v] = (int(cat[int(k)]), bool(bit[int(k)]))
+    assert checked == len(stars) - 1  # (all but the string designation; the Sun too)
+    # a string designation keeps its text with the bit set
+    assert strings["Gaia DR4 1234567890"] == (Desig.STRING, True)
+
+
 def test_luminosity_order(tmp_path: Path):
     stars, _ = make_stars(5000)
     m = write_dataset(stars, None, tmp_path, sources=[], params={}, capacity=500)

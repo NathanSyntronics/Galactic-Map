@@ -104,13 +104,23 @@ def test_a_refusal_is_raised_at_once(monkeypatch):
     assert pauses == [2]
 
 
-def test_a_query_the_service_cannot_parse_is_not_asked_again(monkeypatch):
-    s = _Session([_Resp(400, "<INFO>Cannot parse query 'SELECT CASE WHEN' for job 'x': Encountered WHEN</INFO>"), _Resp(200, "n\n1\n")])
+def test_a_query_the_service_cannot_parse_is_asked_only_a_few_times(monkeypatch):
+    parse = "<INFO>Cannot parse query 'SELECT CASE WHEN' for job 'x': Encountered WHEN</INFO>"
+    s = _Session([_Resp(400, parse)] * download.REJECT_TRIES + [_Resp(200, "n\n1\n")])
+    pauses = []
+    monkeypatch.setattr(download, "_ANSWERED", set())
     monkeypatch.setattr(download, "session", lambda: s)
-    monkeypatch.setattr(download.time, "sleep", lambda t: None)
+    monkeypatch.setattr(download.time, "sleep", pauses.append)
     with pytest.raises(download.QueryRejected, match="Cannot parse query"):
         download.tap_sync("https://example.org/tap", "SELECT CASE WHEN")
-    assert s.calls == 1
+    assert s.calls == download.REJECT_TRIES and sum(pauses) < 30
+    # the same answer to a query of a form the service has answered before (another piece of a
+    # range) is a passing fault of the service: asked again (the Gaia archive, 10 December 2026)
+    s = _Session([_Resp(200, "n\n1\n")] + [_Resp(400, parse)] * 5 + [_Resp(200, "n\n2\n")])
+    monkeypatch.setattr(download, "session", lambda: s)
+    assert download.tap_sync("https://example.org/tap", "SELECT n FROM t WHERE id BETWEEN 1 AND 20")["n"].iloc[0] == "1"
+    assert download.tap_sync("https://example.org/tap", "SELECT n FROM t\nWHERE id BETWEEN 21 AND 40")["n"].iloc[0] == "2"
+    assert s.calls == 7
     # any other answer 400 is asked again (the Gaia archive gave one to a query it had run before)
     s = _Session([_Resp(500), _Resp(400, "<INFO>Job aborted</INFO>"), _Resp(200, "n\n1\n")])
     monkeypatch.setattr(download, "session", lambda: s)

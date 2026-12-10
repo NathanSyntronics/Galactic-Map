@@ -6,7 +6,7 @@ import pandas as pd
 import pytest
 
 from galmap import bulk, derive, naming
-from galmap.flags import Desig
+from galmap.flags import Desig, Flag
 from galmap.sources import gaia
 
 from test_bulk import photometry
@@ -14,10 +14,10 @@ from test_bulk import photometry
 
 def test_release_switch(monkeypatch):
     monkeypatch.delenv(gaia.RELEASE_ENV, raising=False)
-    assert gaia.release() is gaia.DR3
-    monkeypatch.setenv(gaia.RELEASE_ENV, "DR4")
     assert gaia.release() is gaia.DR4
-    assert gaia.release("dr3") is gaia.DR3  # an explicit choice wins
+    monkeypatch.setenv(gaia.RELEASE_ENV, "DR3")
+    assert gaia.release() is gaia.DR3
+    assert gaia.release("dr4") is gaia.DR4  # an explicit choice wins
     with pytest.raises(ValueError):
         gaia.release("dr5")
 
@@ -118,6 +118,23 @@ def test_dr4_stars_through_the_bulk_path(tmp_path):
     u, v = one[["x", "y", "z"]].to_numpy(float)[0], at2016[["x", "y", "z"]].to_numpy(float)[0]
     shift_mas = np.degrees(np.arccos(np.clip(u @ v / (np.linalg.norm(u) * np.linalg.norm(v)), -1, 1))) * 3.6e6
     assert shift_mas == pytest.approx(1.5 * np.hypot(10, 20), rel=0.02)
+    # their values are DR4's (the node data carry it in the designation byte)
+    assert ((rows["flags"] & (Flag.SRC_GAIA | Flag.GAIA_DR4)) == Flag.SRC_GAIA | Flag.GAIA_DR4).all()
+
+
+def test_dr3_stars_kept_have_dr3_values(tmp_path):
+    # a DR3 star that no DR4 star stands for (gaia.add_dr3_coverage): no DR4 number, DR3's epoch
+    n = gaia.normalise_dr4(gaia._numeric(dr4_rows()))
+    kept = n[n["dr4_source_id"] == 100].assign(dr4_source_id=-1, source_id=77, ref_epoch=2016.0, ra=50.0)
+    pd.concat([n, kept], ignore_index=True).to_parquet(tmp_path / "dr4.parquet", index=False)
+    raw = next(bulk.parquet_source(tmp_path / "dr4.parquet"))
+    sel = bulk.Selection(min_plx=0.0, max_plx=10.0, max_rel_err=0.01)
+    rows = bulk.derive_chunk(raw, sel, photometry(), bulk.SortedIds([31]), bulk.Lookups())
+    k = rows[rows["gaia"] == 77]
+    assert len(k) == 1 and k["gaia_dr4"].isna().all()
+    assert naming.designation_text(k["desig_cat"].iloc[0], k["desig_lo"].iloc[0], k["desig_hi"].iloc[0], None) == "Gaia DR3 77"
+    assert k["flags"].iloc[0] & Flag.SRC_GAIA and not k["flags"].iloc[0] & Flag.GAIA_DR4
+    assert (rows[rows["gaia"] != 77]["flags"] & Flag.GAIA_DR4).all()
 
 
 def test_missing_columns():

@@ -1,4 +1,4 @@
-import { DesigCat, type NodeData } from './format';
+import { DESIG_CAT_MASK, DesigCat, type NodeData } from './format';
 
 /** A star's primary designation split like the node data stores it (see designationOf). */
 export interface ParsedDesignation {
@@ -203,7 +203,7 @@ export class DesignationMap<T> {
 
   /** Value of star i of a node (by its primary designation). */
   get(node: NodeData, i: number): T | undefined {
-    const cat = node.desigCat[i];
+    const cat = node.desigCat[i] & DESIG_CAT_MASK;
     if (cat === DesigCat.STRING || cat > DesigCat.HR) {
       const s = node.designations.get(i);
       return s === undefined ? undefined : this.strings.get(s);
