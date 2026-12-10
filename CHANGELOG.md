@@ -2,6 +2,19 @@
 
 Every round of changes that goes live raises the version by 0.01 (README, *Versions*).
 
+## 2.01 (2026-12-10)
+
+* The stars within 200 pc come from Gaia DR4 too, and so do the Gaia values of the other catalogues'
+  stars (AT-HYG's Tycho-2 and Hipparcos stars, the GCNS) at any distance, wherever DR4 measures them
+  more precisely than DR3: their positions, parallaxes, proper motions and colours, and DR4's radial
+  velocities, with which many more stars move in three dimensions. Within 200 pc the map shows every
+  star that DR4 measures reliably to better than 10 %, also those DR3 lacks or measured worse; a
+  star DR4 measures worse or not at all keeps its DR3 values, and within 20 pc the census keeps its
+  own (docs/GAIA_DR4.md).
+* A star's card names Gaia DR4 also next to the catalogue the star comes from (*AT-HYG, Gaia DR4*).
+* The data build downloads the new DR4 data first; until it is complete, those stars keep their DR3
+  values.
+
 ## 2.00 (2026-12-10)
 
 * The stars beyond 200 pc come from Gaia DR4, whose parallaxes are about 1.4 times and whose proper

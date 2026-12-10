@@ -49,6 +49,8 @@ def link_gaia(athyg: pd.DataFrame, gaia: pd.DataFrame) -> pd.DataFrame:
     has = df["gaia"].notna() & df["gaia"].isin(g.index)
     idx = df.loc[has, "gaia"].astype("int64").to_numpy()
     gcols = ["ra", "dec", "parallax", "parallax_error", "pmra", "pmdec", "ruwe", "phot_g_mean_mag", "bp_rp", "parallax_zp"]
+    # (with Gaia DR4's values, gaia.overlay_dr4: their epoch, the DR4 number and the radial velocity)
+    gcols += [c for c in ("ref_epoch", "dr4_source_id", "radial_velocity") if c in g]
     sub = g.loc[idx, gcols].to_numpy()
     for j, c in enumerate(gcols):
         col = np.full(len(df), np.nan)
@@ -125,14 +127,17 @@ def athyg_rows(athyg_g: pd.DataFrame, hyg: pd.DataFrame, hipparcos: pd.DataFrame
     use_a = ~use_g & ~use_h & ~np.char.startswith(dist_src.astype(str), "G_")
 
     out = pd.DataFrame(index=a.index)
-    out["src"] = Flag.SRC_ATHYG
     pos_g = ok & np.isfinite(a["g_ra"].to_numpy(float))
+    # the Gaia values a row takes are DR4's where its Gaia row has them (gaia.overlay_dr4)
+    dr4 = (ok & (a["g_dr4_source_id"].to_numpy(float) >= 0)) if "g_dr4_source_id" in a else np.zeros(n, bool)
+    out["src"] = np.where(dr4 & (pos_g | use_g), Flag.SRC_ATHYG | Flag.GAIA_DR4, Flag.SRC_ATHYG)
     # without a Gaia position, a Hipparcos star takes position and proper motion from Hipparcos
     # (AT-HYG may carry those of the wrongly linked Gaia source)
     pos_h = ~pos_g & in_hip & np.isfinite(hip_astro[:, 0])
     out["ra"] = np.select([pos_g, pos_h], [a["g_ra"], hip_astro[:, 0]], a["ra_deg"])
     out["dec"] = np.select([pos_g, pos_h], [a["g_dec"], hip_astro[:, 1]], a["dec"])
-    out["epoch"] = np.select([pos_g, pos_h], [COMMON_EPOCH, 1991.25], a["epoch"])
+    epoch_g = a["g_ref_epoch"].to_numpy(float) if "g_ref_epoch" in a else np.full(n, COMMON_EPOCH)
+    out["epoch"] = np.select([pos_g, pos_h], [np.where(np.isfinite(epoch_g), epoch_g, COMMON_EPOCH), 1991.25], a["epoch"])
     out["plx"] = np.select([use_g, use_h, use_a], [plx_g, plx_h, plx_a], np.nan)
     out["plx_err"] = np.select([use_g, use_h], [err_g, err_h], np.nan)
     out["plx_src"] = np.select([use_g, use_h, use_a], ["gaia", "hip", np.char.lower(dist_src.astype(str))], "none")
@@ -153,6 +158,12 @@ def athyg_rows(athyg_g: pd.DataFrame, hyg: pd.DataFrame, hipparcos: pd.DataFrame
     else:
         out["rv"] = np.nan
         out["rv_gaia"] = False
+    if "g_radial_velocity" in a:
+        # Gaia DR4's radial velocity where the star takes DR4's values and DR4 has one
+        rv4 = a["g_radial_velocity"].to_numpy(float)
+        use4 = dr4 & np.isfinite(rv4)
+        out["rv"] = np.where(use4, rv4, out["rv"].to_numpy(float))
+        out["rv_gaia"] = out["rv_gaia"].to_numpy(bool) | use4
     out["ruwe"] = a["g_ruwe"]
     out["vmag"] = a["vmag"]
     out["gmag"] = a["g_phot_g_mean_mag"]
@@ -252,6 +263,10 @@ def merge_gcns(stars: pd.DataFrame, gcns: pd.DataFrame, gaia: pd.DataFrame | Non
     ra, dec = new["ra"].to_numpy(float).copy(), new["dec"].to_numpy(float).copy()
     pmra, pmdec = new["pmra"].to_numpy(float).copy(), new["pmdec"].to_numpy(float).copy()
     plx, err = gaia_parallax(new["plx"], new["plx_err"], np.full(len(new), -0.017), new["ruwe"])
+    ruwe = new["ruwe"].to_numpy(float).copy()
+    epoch = np.full(len(new), COMMON_EPOCH)
+    src = np.full(len(new), Flag.SRC_GCNS, dtype=np.int64)
+    rv = np.full(len(new), np.nan)
     if gaia is not None and len(gaia):
         g = gaia.set_index("source_id")
         k = new["source_id"].astype("int64")
@@ -261,19 +276,31 @@ def merge_gcns(stars: pd.DataFrame, gcns: pd.DataFrame, gaia: pd.DataFrame | Non
         plx[have], err[have] = p2, e2
         ra[have], dec[have] = gg["ra"].to_numpy(float), gg["dec"].to_numpy(float)
         pmra[have], pmdec[have] = gg["pmra"].to_numpy(float), gg["pmdec"].to_numpy(float)
-        log.info("GCNS: %d of %d new rows with Gaia DR3 astrometry and zero point", int(have.sum()), len(new))
+        if "dr4_source_id" in gg:
+            # Gaia DR4's values where the Gaia row has them (gaia.overlay_dr4): their epoch, RUWE and
+            # radial velocity, and the flag
+            dr4 = gg["dr4_source_id"].to_numpy(np.int64) >= 0
+            hi = np.nonzero(have)[0]
+            epoch[hi] = gg["ref_epoch"].to_numpy(float)
+            ruwe[hi[dr4]] = gg["ruwe"].to_numpy(float)[dr4]
+            src[hi[dr4]] |= Flag.GAIA_DR4
+            rv[hi[dr4]] = gg["radial_velocity"].to_numpy(float)[dr4]
+        log.info("GCNS: %d of %d new rows with Gaia astrometry and zero point (%d of them Gaia DR4's)",
+                 int(have.sum()), len(new), int(((src & Flag.GAIA_DR4) != 0).sum()))
     add = pd.DataFrame(
         {
-            "src": Flag.SRC_GCNS,
+            "src": src,
             "ra": ra,
             "dec": dec,
-            "epoch": COMMON_EPOCH,
+            "epoch": np.where(np.isfinite(epoch), epoch, COMMON_EPOCH),
             "plx": plx,
             "plx_err": err,
             "plx_src": "gaia",
             "pmra": pmra,
             "pmdec": pmdec,
-            "ruwe": new["ruwe"].to_numpy(),
+            "rv": rv,
+            "rv_gaia": np.isfinite(rv),
+            "ruwe": ruwe,
             "vmag": np.nan,
             "gmag": new["gmag"].to_numpy(),
             "bp_rp": new["bp_rp"].to_numpy(),
@@ -344,14 +371,20 @@ def field_rows(new: pd.DataFrame, plx: np.ndarray, err: np.ndarray) -> pd.DataFr
         rows["gaia_dr4"] = pd.array(dr4.where(sid.lt(0).fillna(True).to_numpy()), dtype="Int64")
         # the values of a row with a DR4 number are DR4's (the others are DR3 stars kept as they are)
         rows["src"] = np.where(dr4.ge(0).fillna(False).to_numpy(bool), Flag.SRC_GAIA | Flag.GAIA_DR4, Flag.SRC_GAIA)
+    if "radial_velocity" in new:
+        # (Gaia DR4's, where it has one: the star then moves in three dimensions)
+        rows["rv"] = new["radial_velocity"].to_numpy(float)
+        rows["rv_gaia"] = np.isfinite(rows["rv"].to_numpy(float))
     return rows
 
 
 def add_gaia_field(stars: pd.DataFrame, field: pd.DataFrame, **selection) -> pd.DataFrame:
-    """Adds the Gaia DR3 stars between 100 and 200 pc that no other catalogue has: beyond 100 pc the
-    other sources contain only the Tycho-2 stars (V < ~11.5), i.e. no red dwarfs. Inside 100 pc the
-    GCNS (which rejects spurious Gaia solutions) stays the complete list. `selection`: other
-    limits (field_selection's keywords) for Gaia rows of a bulk source that join the core."""
+    """Adds the Gaia stars between 100 and 200 pc that no other catalogue has: beyond 100 pc the
+    other sources contain only the Tycho-2 stars (V < ~11.5), i.e. no red dwarfs. With Gaia DR3,
+    the GCNS (which rejects spurious Gaia solutions) stays the complete list inside 100 pc; with
+    Gaia DR4 (`max_plx` without limit, gaia.load_field) the stars there that DR4 measures reliably
+    and the GCNS lacks are added too. `selection`: other limits (field_selection's keywords), also
+    for Gaia rows of a bulk source that join the core."""
     keep, plx, err = field_selection(field, **selection)
     present = field["source_id"].astype("Int64").isin(stars["gaia"].dropna()).to_numpy()
     new = field[keep & ~present].reset_index(drop=True)
@@ -643,7 +676,8 @@ def merge_census(stars: pd.DataFrame, census: pd.DataFrame) -> pd.DataFrame:
                 s.at[j, col] = v
 
     def apply(j: int, r) -> None:
-        s.at[j, "src"] = int(s.at[j, "src"]) | Flag.SRC_CENSUS20
+        # (the census's position and parallax replace the row's: they are no longer Gaia DR4's)
+        s.at[j, "src"] = (int(s.at[j, "src"]) | Flag.SRC_CENSUS20) & ~Flag.GAIA_DR4
         s.at[j, "ra"], s.at[j, "dec"], s.at[j, "epoch"] = r.ra, r.dec, r.epoch
         s.at[j, "plx"], s.at[j, "plx_err"] = r.plx, r.plx_err
         s.at[j, "plx_src"] = "census_est" if r.plx_estimated else "census"

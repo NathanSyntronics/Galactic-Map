@@ -313,3 +313,111 @@ def test_combine_dr4_takes_the_binaries_and_the_dr3_stars_it_lacks():
     # DR3 source 88 has no DR4 star: it stays, from DR3
     assert list(out.loc[out["dr4_source_id"] < 0, "source_id"]) == [88]
     assert set(bulk.GAIA_COLUMNS + bulk.EXTRA_COLUMNS) <= set(out.columns)
+
+
+def test_queries_within_200_pc():
+    q = gaia.DR4_QUERIES["near"].format(cols=gaia.DR4_COLS["near"], lo=0, hi=10)
+    # reliable standard solutions with enough visibility periods, and the binaries' orbits; not the
+    # source environment's and crowded fields' solutions
+    assert "g.unreliable_astrometry = 'false'" in q and "g.visibility_periods_used >= 10" in q
+    assert "nss_two_body_orbit" in q and "nss_multiple_orbits" in q and "environment" not in q
+    assert "g.parallax > 4.9" in q and "g.parallax_over_error > 9" in q and "radial_velocity" in q
+    acc = gaia.DR4_QUERIES["near_acc"].format(cols=gaia.DR4_COLS["near_acc"], lo=0, hi=10)
+    assert "t.parallax > 4.9" in acc and "t.parallax / t.parallax_error > 9" in acc and "g.radial_velocity" in acc
+
+
+def core_rows(rows):
+    """load_core's rows (strings, as the archive's CSV gives them)."""
+    base = dict(angular_distance="5.0", magnitude_difference="0.01", probable_match="true", ra="10.0", dec="0.0",
+                parallax="20.0", parallax_error="0.01", pmra="1.0", pmdec="2.0", ruwe="1.0", phot_g_mean_mag="9.0",
+                bp_rp="0.9", nu_eff_used_in_astrometry="1.5", pseudocolour="", ecl_lat="10.0", ref_epoch="2017.5",
+                tentative_parallax_bias="-0.02", unreliable_astrometry="false", astrometry_origin="all_source_astrometry",
+                radial_velocity="", radial_velocity_error="")
+    return gaia._core_rows(pd.DataFrame([{**base, **{k: str(v) for k, v in r.items()}} for r in rows]))
+
+
+def test_core_dr4_takes_the_nearest_probable_match_once():
+    t = core_rows([
+        dict(dr3_source_id=1, source_id=101, angular_distance=3.0, radial_velocity=-7.5),
+        dict(dr3_source_id=1, source_id=102, angular_distance=900.0, probable_match="false"),   # a neighbour
+        dict(dr3_source_id=2, source_id=201, angular_distance=8.0),
+        dict(dr3_source_id=2, source_id=202, angular_distance=2.0),                           # the nearer one
+        dict(dr3_source_id=3, source_id=301, angular_distance=40.0),                          # 301 is 4's too, nearer
+        dict(dr3_source_id=4, source_id=301, angular_distance=10.0),
+        dict(dr3_source_id=5, source_id=501, probable_match="false"),                         # no probable match
+    ])
+    c = gaia.core_dr4(t).set_index("source_id")
+    assert dict(c["dr4_source_id"]) == {1: 101, 2: 202, 4: 301}
+    assert c.loc[1, "radial_velocity"] == -7.5 and c.loc[1, "ref_epoch"] == 2017.5 and c.loc[1, "parallax_zp"] == -0.02
+    assert c.loc[1, "astrometric_params_solved"] == 31
+
+
+def test_catalogue_stars_take_dr4_values_where_more_precise():
+    dr3 = pd.DataFrame({
+        "source_id": np.array([1, 2, 3, 4, 5], np.int64), "ra": 10.0, "dec": 0.0, "parallax": 20.0,
+        "parallax_error": [0.02, 0.02, 0.005, 0.02, 0.02], "pmra": 0.5, "pmdec": 0.5, "ruwe": [1.0, 3.0, 1.0, 1.0, 1.0],
+        "phot_g_mean_mag": 9.0, "bp_rp": 0.9, "nu_eff_used_in_astrometry": 1.5, "pseudocolour": np.nan, "ecl_lat": 10.0,
+        "astrometric_params_solved": 31, "parallax_zp": -0.03,
+    })
+    core = gaia.core_dr4(core_rows([
+        dict(dr3_source_id=1, source_id=101, parallax_error=0.01, radial_velocity=4.0),   # more precise
+        dict(dr3_source_id=2, source_id=201, parallax_error=0.03, ruwe=1.0),               # DR3's error inflated by its RUWE 3
+        dict(dr3_source_id=3, source_id=301, parallax_error=0.01),                          # DR3 more precise
+        dict(dr3_source_id=4, source_id=401, parallax_error=0.001, unreliable_astrometry="true"),
+    ]))
+    out = gaia.overlay_dr4(dr3, core).set_index("source_id")
+    assert list(out["dr4_source_id"]) == [101, 201, -1, -1, -1]
+    assert out.loc[1, "parallax_error"] == 0.01 and out.loc[1, "ref_epoch"] == 2017.5 and out.loc[1, "radial_velocity"] == 4.0
+    assert out.loc[1, "parallax_zp"] == -0.02 and out.loc[1, "pmra"] == 1.0
+    assert out.loc[3, "parallax_error"] == 0.005 and out.loc[3, "ref_epoch"] == 2016.0 and np.isnan(out.loc[3, "radial_velocity"])
+    assert out.loc[4, "parallax_zp"] == -0.03 and out.loc[5, "ref_epoch"] == 2016.0
+
+
+def test_catalogue_stars_dr4_values_are_asked_for_by_number_and_go_on_later(tmp_path, monkeypatch):
+    asked = []
+
+    def query(ids):
+        asked.append(list(ids))
+        return pd.DataFrame([{**dict(core_rows([dict(dr3_source_id=i, source_id=1000 + i)]).iloc[0].astype(str))} for i in ids])
+
+    monkeypatch.setattr(gaia, "CACHE_DIR", tmp_path)
+    monkeypatch.setattr(gaia, "CORE_IDS_PER_QUERY", 2)
+    monkeypatch.setattr(gaia, "_core_query", query)
+    monkeypatch.setenv(gaia.DEADLINE_ENV, "1")  # long past: nothing asked
+    with pytest.raises(gaia.DownloadIncomplete):
+        gaia.load_core([5, 1, 3, 2, 4])
+    assert asked == []
+    monkeypatch.delenv(gaia.DEADLINE_ENV)
+    rows = gaia.load_core([5, 1, 3, 2, 4])
+    assert asked == [[1, 2], [3, 4], [5]] and sorted(rows["dr3_source_id"]) == [1, 2, 3, 4, 5]
+    assert set(gaia.core_dr4(rows)["dr4_source_id"]) == {1001, 1002, 1003, 1004, 1005}
+    # the cache answers; a new number costs only its own query
+    asked.clear()
+    rows = gaia.load_core([1, 2, 3, 4, 5, 6])
+    assert asked == [[6]] and len(rows) == 6 and not list(tmp_path.rglob("*.tmp*"))
+
+
+def test_field_within_200_pc_from_dr4(tmp_path, monkeypatch):
+    dr3 = pd.DataFrame({
+        "source_id": [str(v) for v in (31, 32, 33)], "ra": ["10.0", "20.0", "30.0"], "dec": "0.0",
+        "parallax": ["7.0", "8.0", "9.0"], "parallax_error": "0.1", "pmra": "0.0", "pmdec": "0.0", "ruwe": "1.0",
+        "phot_g_mean_mag": "14.0", "bp_rp": "2.0", "nu_eff_used_in_astrometry": "1.5", "pseudocolour": "", "ecl_lat": "5.0",
+        "astrometric_params_solved": "31",
+    })
+    near = gaia.normalise_dr4(gaia._numeric(pd.DataFrame({
+        "source_id": ["131", "777"], "dr3_source_id": ["31", ""], "angular_distance": ["2.0", ""],
+        "probable_match": ["true", ""], "magnitude_difference": ["0.01", ""], "ra": ["10.0", "40.0"], "dec": ["0.0", "0.0"],
+        "parallax": ["10.5", "30.0"], "parallax_error": ["0.05", "0.1"], "pmra": "0.0", "pmdec": "0.0", "ruwe": "1.0",
+        "phot_g_mean_mag": "14.0", "bp_rp": "2.0", "nu_eff_used_in_astrometry": "1.5", "pseudocolour": "", "ecl_lat": "5.0",
+        "ref_epoch": "2017.5", "tentative_parallax_bias": "-0.02", "unreliable_astrometry": "false",
+        "radial_velocity": ["12.0", ""], "radial_velocity_error": ["0.5", ""],
+    })))
+    monkeypatch.setattr(gaia, "fetch_xmatch", lambda *a, **k: gaia._numeric(dr3.copy()))
+    monkeypatch.setattr(gaia, "load_near", lambda refresh=False: near)
+    f = gaia.load_field(rel=gaia.DR4).set_index("dr4_source_id")
+    # DR3's 31 moved inside 100 pc with DR4 (and takes its radial velocity); 777 only DR4 has; 32 and 33
+    # have no DR4 counterpart and stay with DR3's values
+    assert f.loc[131, "source_id"] == 31 and f.loc[131, "radial_velocity"] == 12.0 and f.loc[777, "source_id"] == -1
+    kept = f.loc[-1].set_index("source_id")
+    assert sorted(kept.index) == [32, 33] and set(kept["ref_epoch"]) == {2016.0}
+    assert gaia.load_field(rel=gaia.DR3)["source_id"].tolist() == [31, 32, 33]

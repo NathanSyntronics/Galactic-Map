@@ -597,6 +597,8 @@ function sourceText(flags: number, gaiaDr4: boolean): string {
   if (flags & Flag.SRC_ATHYG) s.push('AT-HYG');
   if (flags & Flag.SRC_HYG) s.push('HYG');
   if (flags & Flag.SRC_GAIA) s.push(gaiaDr4 ? 'Gaia DR4' : 'Gaia DR3');
+  // (a star of another catalogue whose Gaia values are DR4's)
+  else if (gaiaDr4) s.push('Gaia DR4');
   if (flags & Flag.SRC_EXOPLANET) s.push('NASA Exoplanet Archive');
   return s.join(', ') || '–';
 }

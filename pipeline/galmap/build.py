@@ -17,9 +17,10 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import requests
 
 from . import bulk, derive, merge, naming, systems
-from .download import CACHE_DIR, fetch
+from .download import CACHE_DIR, SourceError, fetch
 from .flags import Desig, Flag, Rank
 from .names import GREEK, designation_key, letters_conflict, split_component
 from .octree import write_dataset
@@ -48,10 +49,15 @@ GAIA_INFO = {
     "license": "CC BY-SA 3.0 IGO",
 }
 
-#: (with `build --gaia-release dr4`: the stars beyond 200 pc; the citation is the one announced for DR4)
+#: what stops a download of Gaia DR4 data (the deadline, an archive that does not answer): that part
+#: of the stars then comes from DR3 (build)
+DR4_UNAVAILABLE = (SourceError, requests.RequestException)
+
+#: (the Gaia values of the stars, where DR4 measures them more precisely; the stars beyond 200 pc with
+#: parallaxes better than 1 %; the citation is the one announced for DR4)
 GAIA_DR4_INFO = {
     "key": "gaia_dr4",
-    "title": "Gaia Data Release 4 (stars beyond 200 pc with parallaxes better than 1 %)",
+    "title": "Gaia Data Release 4 (astrometry and radial velocities where more precise than DR3; stars only DR4 has)",
     "citation": "Gaia Collaboration 2026, Gaia Data Release 4. This work has made use of data from the European Space "
     "Agency (ESA) mission Gaia (https://www.cosmos.esa.int/gaia), processed by the Gaia Data Processing and Analysis "
     "Consortium (DPAC). Parallax bias: the tentative_parallax_bias of Gaia DR4; designations of DR3 through the "
@@ -249,24 +255,36 @@ def build(
     (docs/GAIA_DR4.md); everything else stays Gaia DR3."""
     t0 = time.time()
     rel = gaia.release(gaia_release)
+
+    def incomplete(part: str, err: Exception) -> gaia.Release:
+        # a first download that did not end by the deadline goes on in the next run (and one the
+        # archive did not answer, after all its retries); until then that part of the stars comes
+        # from DR3, so that the site can still be built
+        text = f"{rel.label} is not downloaded completely yet ({err}): {part} come from Gaia DR3 this time"
+        log.warning(text)
+        if os.environ.get("GITHUB_ACTIONS") == "true":
+            # (an annotation on the run's summary page)
+            print(f"::warning title=Gaia DR4 not complete::{text.replace('%', '%25')}", flush=True)
+        return gaia.DR3
+
+    # the release of the stars beyond 200 pc, of the catalogue stars' Gaia values, of the Gaia stars within 200 pc
+    rel_far = rel_core = rel_near = rel
     if precise and rel is not gaia.DR3:
-        # a first download that did not end by the deadline goes on in the next run; until then the
-        # stars beyond 200 pc come from DR3, so that the site can still be built
         try:
             gaia.load_precise(refresh, rel)
-        except gaia.DownloadIncomplete as err:
-            text = f"{rel.label} is not downloaded completely yet ({err}): the stars beyond 200 pc come from Gaia DR3 this time"
-            log.warning(text)
-            if os.environ.get("GITHUB_ACTIONS") == "true":
-                # (an annotation on the run's summary page)
-                print(f"::warning title=Gaia DR4 not complete::{text.replace('%', '%25')}", flush=True)
-            rel = gaia.DR3
+        except DR4_UNAVAILABLE as err:
+            rel_far = incomplete("the stars beyond 200 pc", err)
     phot = Photometry(load_mamajek(fetch(MAMAJEK_URL, MAMAJEK_FILE, refresh=refresh)))
 
     a = athyg.load(refresh)
     if limit:
         a = a.sample(n=min(limit, len(a)), random_state=1).sort_index()
-    g = gaia.load(refresh, extra_ids=a["gaia"].dropna().astype("int64").to_numpy())
+    ids = a["gaia"].dropna().astype("int64").to_numpy()
+    try:
+        g = gaia.load(refresh, extra_ids=ids, rel=rel_core)
+    except DR4_UNAVAILABLE as err:
+        rel_core = incomplete("the Gaia values of the catalogue stars", err)
+        g = gaia.load(refresh, extra_ids=ids, rel=rel_core)
     a = merge.link_gaia(a, g)
     s = merge.athyg_rows(a, hyg.load(refresh), gaia.load_hipparcos(refresh))
     s = s[~s["is_sun"].astype(bool)]
@@ -276,14 +294,22 @@ def build(
     # bulk sources: (name, chunk iterator factory, selection)
     sources_bulk: list[tuple[str, object, bulk.Selection]] = []
     if field and field_bulk:
+        rel_near = gaia.DR3  # (the field through the bulk path is DR3's)
         sources_bulk.append(("gaia_field", lambda: bulk.field_source(refresh), bulk.FIELD))
     elif field:
-        s = merge.add_gaia_field(s, gaia.load_field(refresh))
+        try:
+            near = gaia.load_field(refresh, rel_near)
+        except DR4_UNAVAILABLE as err:
+            rel_near = incomplete("the Gaia stars within 200 pc", err)
+            near = gaia.load_field(refresh, rel_near)
+        # (with DR4 also the stars inside 100 pc that the GCNS lacks: no upper parallax limit)
+        s = merge.add_gaia_field(s, near, **({"max_plx": np.inf} if rel_near is not gaia.DR3 else {}))
+        del near
         gc.collect()
     if precise:
         # beyond the field (or, without it, the GCNS)
         sel_p = bulk.Selection(**{**bulk.PRECISE.kwargs(), "max_plx": bulk.PRECISE.max_plx if field else 10.0})
-        sources_bulk.append(("gaia_precise", lambda: bulk.precise_source(refresh, release=rel), sel_p))
+        sources_bulk.append(("gaia_precise", lambda: bulk.precise_source(refresh, release=rel_far), sel_p))
     if bulk_files:
         sel = bulk_selection or bulk.Selection(min_plx=1.0, max_plx=bulk.FIELD.min_plx if field else 10.0)
         sources_bulk.append(("gaia_files", lambda: bulk.files_source(bulk_files), sel))
@@ -400,7 +426,7 @@ def build(
         (athyg.SOURCE_INFO, Flag.SRC_ATHYG),
         (hyg.SOURCE_INFO, None),
         (GAIA_INFO, None),
-        *([(GAIA_DR4_INFO, None)] if precise and rel is gaia.DR4 else []),
+        *([(GAIA_DR4_INFO, None)] if gaia.DR4 in (rel_far if precise else None, rel_core, rel_near if field else None) else []),
         (HIPPARCOS_INFO, None),
         (iau.SOURCE_INFO, None),
         (simbad.SOURCE_INFO, None),
@@ -420,7 +446,9 @@ def build(
         "wideBinaryMaxSepAu": systems.MAX_SEP_AU,
         "gaiaFieldMinParallaxMas": merge.FIELD_MIN_PLX,
         "gaiaFieldMaxRelativeError": merge.FIELD_MAX_REL_ERR,
-        "gaiaReleaseBeyond200pc": rel.label if precise else None,
+        "gaiaReleaseBeyond200pc": rel_far.label if precise else None,
+        "gaiaReleaseWithin200pc": rel_near.label if field else None,
+        "gaiaReleaseCatalogueStars": rel_core.label,
     }
     bulk_iter = None
     if sources_bulk:

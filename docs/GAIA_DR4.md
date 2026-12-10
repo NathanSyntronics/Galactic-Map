@@ -2,10 +2,13 @@
 
 Gaia Data Release 4 (2 December 2026) is based on 66 months of data, where DR3 used 34: its
 parallaxes are about 1.4 times, its proper motions about 2.7 times as precise. The map takes from
-it the stars beyond 200 pc with parallaxes better than 1 %. This document describes which stars
-those are, how the pipeline downloads them and how the build switches over.
+it the stars beyond 200 pc with parallaxes better than 1 %, the stars within 200 pc with parallaxes
+better than 10 %, and the values of the stars of the other catalogues wherever it measures them more
+precisely than DR3. This document describes which stars those are, how the pipeline downloads them
+and how the build switches over.
 
-**State:** since version 2.0 the stars beyond 200 pc come from DR4 (before, from DR3).
+**State:** since version 2.0 the stars beyond 200 pc come from DR4, since version 2.01 also the
+stars within 200 pc and the Gaia values of the catalogue stars (before, all from DR3).
 
 ## Which stars
 
@@ -46,8 +49,39 @@ those are, how the pipeline downloads them and how the build switches over.
   moves them to J2016.0, the epoch of the tiles. The parallax zero point is DR4's own
   `tentative_parallax_bias` (where missing, the median of the others); the stars kept from DR3
   keep DR3's zero point (Lindegren et al. 2021).
-* **Within 200 pc** everything stays DR3 for now: the GCNS within 100 pc, the 100–200 pc field and
-  the cross-matches with Hipparcos and Tycho-2 (see "Later").
+* **Within 200 pc** see the next section.
+
+## Within 200 pc and the catalogue stars
+
+* **The catalogue stars** — AT-HYG's Tycho-2 and Hipparcos stars with their Gaia DR3 links, the
+  GCNS within 100 pc and the stars AT-HYG names by a Gaia DR3 number, at any distance — take DR4's
+  values where DR4 measures the parallax more precisely: its error, inflated by the RUWE as every
+  Gaia error, is smaller than DR3's (`overlay_dr4`). DR4's values are then the star's position
+  (J2017.5), parallax (with DR4's bias), proper motion, photometry, RUWE and radial velocity;
+  DR4's unreliable astrometry is never taken. A star's DR4 counterpart is the nearest probable
+  match of its DR3 number in `dr3_neighbourhood`; a DR4 source that is the probable match of
+  several DR3 sources goes to the nearest (`core_dr4`).
+* **The Gaia field** reaches from 0 to 200 pc: every DR4 source with a parallax above 4.9 mas and
+  measured to better than about 11 % at the archive (`NEAR_WHERE_DR4`, `NEAR_ACC_WHERE`), then the
+  same rule as before (five- or six-parameter solution, better than 10 % after the bias and the
+  RUWE inflation): standard solutions that DR4 does not mark unreliable, with at least 10 visibility
+  periods, and the binaries' orbit and acceleration solutions. Not the solutions of the source
+  environment and of crowded fields: they carry no reliability flag, and this close most of them
+  are spurious (faint sources towards the Galactic Centre). A star the catalogue has already (by
+  its DR3 number) is not added again.
+  * *100 to 200 pc:* the field as before, now with DR4's values and with the stars DR4 measures
+    better than 10 % that DR3 did not.
+  * *Inside 100 pc:* the GCNS stays the list of DR3's stars; the stars that DR4 measures reliably
+    and the GCNS lacks join it.
+  * *Inside 20 pc:* the census decides, as before: a star it does not confirm is left out.
+  * Each star once, as beyond 200 pc (DR3 numbers, stars measured twice); a star of the DR3 field
+    that no DR4 star of the selection stands for stays with its DR3 values.
+* **The 20 pc census** keeps its values (its own compilation of the best measurements; the
+  components of a tight system share one distance).
+* **Radial velocities:** DR4's, where a star takes DR4's values and DR4 has one: so many more stars
+  within 200 pc move in three dimensions than with DR3.
+* **The star card** names Gaia DR4 for every star whose Gaia values are DR4's, also next to its
+  catalogue (*AT-HYG, Gaia DR4*).
 
 ## Download
 
@@ -67,10 +101,17 @@ those are, how the pipeline downloads them and how the build switches over.
   there (`DownloadIncomplete`), and the rest of the job has time.
 * **Cache files.** `gaia_dr4_precise_main.parquet` and `gaia_dr4_precise_acc.parquet` hold the two
   queries' rows, one per DR4 source (`reduce_dr4`); `gaia_dr4_precise.parquet` the combined table
-  the build reads (`combine_dr4`). The pieces are kept in `dr4_precise_parts` and
-  `dr4_precise_acc_parts` until a query is complete. The DR3 cache stays as it is.
-* A build with DR4 whose download is not complete yet takes DR3 for that run, with a warning on the
-  run's page, so that the site can always be built. While a build takes DR3 (`GAIA_RELEASE` set to
+  the build reads (`combine_dr4`). Within 200 pc likewise `gaia_dr4_near_rows.parquet`,
+  `gaia_dr4_near_acc_rows.parquet` and `gaia_dr4_near.parquet` (`load_near`). The pieces are kept
+  in `dr4_<query>_parts` until a query is complete. The DR3 cache stays as it is.
+* **The catalogue stars' values** are asked for by their DR3 numbers, 2,000 to a query (a
+  cross-match of `source_id` ranges through `dr3_neighbourhood` takes the archive longer than it
+  allows, a list of numbers a few seconds): `gaia_dr4_core.parquet` holds the answers and
+  `gaia_dr4_core_asked.npy` the numbers asked for, so that a new number costs only its own query;
+  the pieces of an unfinished download wait in `dr4_core_parts`.
+* A build with DR4 whose download is not complete yet takes DR3 for that run, for the part that is
+  missing (beyond 200 pc, within 200 pc, the catalogue stars), with a warning on the run's page, so
+  that the site can always be built. While a build takes DR3 (`GAIA_RELEASE` set to
   `dr3`), `python -m galmap.prefetch` downloads DR4 last, so that it is ready for the switch back.
 
 ## Switching
@@ -100,8 +141,8 @@ Tests: `pipeline/tests/test_gaia_dr4.py`.
 
 ## Later
 
-* **The core catalogue on DR4.** This means the cross-matches with Hipparcos and Tycho-2 (both
-  tables exist in DR4) and the 100–200 pc field. The GCNS is based on EDR3; within 100 pc it would
-  stay the list of stars, with DR4 astrometry through `dr3_neighbourhood`.
+* **DR4's own cross-matches** with Hipparcos and Tycho-2, once the archive has them: the catalogue
+  stars' counterparts would no longer go through their DR3 numbers.
+* **Radial velocities beyond 200 pc:** the precise query does not ask for them yet.
 * **More stars at 2 %.** With DR4 a 2 % limit would bring the site close to 1 GB, the limit of
   GitHub Pages.

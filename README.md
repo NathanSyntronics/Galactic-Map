@@ -6,13 +6,15 @@ An interactive 3-D map of the Sun's stellar neighbourhood, built from real star 
 push, see *Deployment*).
 
 * **Correct positions.** Every star is placed at its measured position: sky coordinates plus
-  a trigonometric parallax from Gaia DR3, Hipparcos or the 20 pc census. The positions are
+  a trigonometric parallax from Gaia (DR4, or DR3 where DR4 measures a star worse or not at all),
+  Hipparcos or the 20 pc census. The positions are
   converted into a heliocentric galactic coordinate system (X towards the Galactic Centre,
   Z towards the North Galactic Pole).
 * **As many stars as possible.** Millions of stars are included:
   * every known object within 20 pc (65 ly), including brown dwarfs;
   * every star with good Gaia astrometry within 100 pc (326 ly);
-  * every Gaia DR3 star between 100 and 200 pc (650 ly) whose parallax is better than 10 %;
+  * every Gaia star within 200 pc (650 ly) whose parallax is better than 10 %, the binaries among
+    them included;
   * every Gaia DR4 star beyond 200 pc whose parallax is better than 1 %, the binaries among them
     included, and the few such stars of Gaia DR3 that DR4 measures worse or not at all;
   * all Tycho-2 stars, which are the brighter stars, out to several thousand light years;
@@ -158,7 +160,7 @@ A clock on the map (whenever the stars, planets or spacecraft can be seen) shows
 is drawn for: *Now*, a calendar button for a day and, with a tap on the date, a year to type (two
 million years either way; `−50000` or `50000 v. Chr.`). The stars move from their J2016.0
 positions in straight lines with their heliocentric space velocities (proper motion and distance;
-the radial velocity where known, for 225,000 of the 243,000 stars within 200 pc from Gaia DR3, else
+the radial velocity where known, from Gaia DR4 or else the catalogue (mostly Gaia DR3), else
 0); members of a system move together. The Sun stays at the origin. The GPU moves the stars every
 frame (velocity × time in the shader); labels, picking, the selection marker, the stars drawn at
 their true size, the jump network's ends and the planets' host stars use double precision (the
@@ -169,7 +171,7 @@ Galactic Centre (some 230 million years): over a few million years the paths sta
 Examples: Alpha Centauri comes closest (about 3.1 ly) some 28,000 years from now, and Ross 248 is
 the nearest star (also about 3.1 ly) some 36,000 years from now; Gliese 710 passes
 the Sun at about 0.2 ly in 1.29 million years. A route keeps the positions it was planned for. A
-system takes the velocity of its member with the most reliable radial velocity (Gaia DR3 first):
+system takes the velocity of its member with the most reliable radial velocity (Gaia's first):
 the catalogue's value for Alpha Centauri A is outdated, Proxima's from Gaia.
 
 Star colours follow the effective temperature. Symbol sizes follow the luminosity; true
@@ -370,8 +372,8 @@ specified in [`docs/ROUTES.md`](docs/ROUTES.md):
 |---|---|
 | [20 pc census](https://exoplanetarchive.ipac.caltech.edu/docs/20pcCensus.html) (Kirkpatrick et al. 2024, ApJS 271, 55) | everything within 20 pc: positions, parallaxes, spectral types, brown dwarfs, system hierarchy, names |
 | [Gaia Catalogue of Nearby Stars](https://doi.org/10.1051/0004-6361/202039498) (Gaia Collaboration, Smart et al. 2021) | stars within 100 pc |
-| [Gaia DR3](https://www.cosmos.esa.int/web/gaia/dr3) (Gaia Collaboration 2023), parallax zero point after Lindegren et al. 2021 | astrometry and colours of the Tycho-2 / Hipparcos and GCNS stars; all stars between 100 and 200 pc |
-| [Gaia DR4](https://www.cosmos.esa.int/web/gaia/dr4) (ESA, December 2026), with the release's parallax bias | beyond 200 pc all stars with parallaxes better than 1 % |
+| [Gaia DR4](https://www.cosmos.esa.int/web/gaia/dr4) (ESA, December 2026), with the release's parallax bias | astrometry, colours and radial velocities of every star it measures more precisely than DR3 (the Tycho-2 / Hipparcos and GCNS stars among them); within 200 pc all stars with parallaxes better than 10 %, beyond 200 pc those better than 1 % |
+| [Gaia DR3](https://www.cosmos.esa.int/web/gaia/dr3) (Gaia Collaboration 2023), parallax zero point after Lindegren et al. 2021 | the same where DR4 measures a star worse or not at all; the designations "Gaia DR3 …" |
 | [Hipparcos new reduction](https://doi.org/10.1051/0004-6361:20078357) (van Leeuwen 2007) | parallaxes of bright stars whose Gaia solution is poor |
 | [AT-HYG v4.0](https://codeberg.org/astronexus/athyg) and [HYG v4.4](https://codeberg.org/astronexus/hyg) (D. Nash, CC BY-SA 4.0) | 2.5 million Tycho-2 / Hipparcos stars, classical designations, Gliese systems |
 | [IAU Catalog of Star Names](https://exopla.net/star-names/modern-iau-star-names/) (WGSN) | official proper names |
@@ -413,7 +415,9 @@ docs/       DATA_FORMAT.md – the binary format shared by both sides
 
 The pipeline (`pipeline/galmap/merge.py`) gives the sources this precedence:
 1. the 20 pc census;
-2. Gaia DR3 (parallaxes corrected for the zero point of Lindegren et al. 2021);
+2. Gaia: DR4 where it measures the parallax more precisely (its error inflated by the RUWE, as
+   below; corrected for DR4's parallax bias), else DR3 (corrected for the zero point of Lindegren
+   et al. 2021);
 3. the Hipparcos new reduction, where it is more precise than a poor Gaia solution (bright,
    saturated stars; Gaia errors are inflated by the RUWE before comparing);
 4. Gliese distances for the few stars without either.
@@ -430,9 +434,12 @@ It handles the following cases:
 * **Multiple systems.** Components of a tight census system share one distance (individual
   parallaxes of close pairs are perturbed by the orbit); a faint companion with a noisy parallax
   is placed at its system's distance if that lies within its own error bars.
-* **Gaia field stars.** Between 100 and 200 pc, every Gaia DR3 source with a five- or six-parameter
-  solution whose corrected parallax is better than 10 % (errors inflated by the RUWE) is added,
-  unless it is already in the catalogue: 1.5 million stars.
+* **Gaia field stars.** Within 200 pc, every Gaia DR4 source with a standard solution that DR4 does
+  not mark unreliable, or a binary's orbit or acceleration solution, whose corrected parallax is
+  better than 10 % (errors inflated by the RUWE) is added, unless it is already in the catalogue;
+  likewise every star of the Gaia DR3 field (100 to 200 pc, five- or six-parameter solutions) that
+  no such DR4 star stands for, with its DR3 values. Inside 100 pc these are the stars that DR4
+  measures reliably and the GCNS lacks; inside 20 pc the census decides (see *Phantom neighbours*).
 * **Precise Gaia stars beyond 200 pc.** Every Gaia DR4 source beyond the field whose corrected
   parallax is better than 1 % (errors inflated by the RUWE; downloaded with a margin, ϖ/σ > 90),
   binaries with orbit or acceleration solutions included, and every such star of Gaia DR3 that no
@@ -544,7 +551,7 @@ cd pipeline
 ../.venv/bin/python -m galmap.build --out /data/out --bulk-files /data/gaia_source --work-dir /data/tmp
 ../.venv/bin/python -m galmap.scale_test --stars 8000000 --out /tmp/scale   # synthetic memory test
 ../.venv/bin/python -m galmap.sources.gaia check dr4              # is Gaia DR4 in the archive? (docs/GAIA_DR4.md)
-../.venv/bin/python -m galmap.build --out /tmp/a --gaia-release dr4   # the stars beyond 200 pc from Gaia DR4
+../.venv/bin/python -m galmap.build --out /tmp/a --gaia-release dr3   # Gaia DR3 only (as before version 2.0)
 ```
 
 The app reads the star data from `VITE_DATA_URL` when it is set (e.g. object storage with range

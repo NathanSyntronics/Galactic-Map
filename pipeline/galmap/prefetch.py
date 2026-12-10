@@ -21,15 +21,23 @@ def steps() -> list[tuple[str, Callable[[], object]]]:
     from . import binaries, galaxies, moons, nedd, planets, probes
     from .sources import athyg, census20, gaia, gcns, hyg, iau, simbad, wikidata
 
-    def gaia_core() -> None:
-        # the cross-matches and the stars AT-HYG names by Gaia id, as the build asks for them
+    def gaia_core(rel=None) -> None:
+        # the cross-matches and the stars AT-HYG names by Gaia id, as the build asks for them (with
+        # DR4: and DR4's values of them)
         a = athyg.load()
-        gaia.load(extra_ids=a["gaia"].dropna().astype("int64").to_numpy())
+        gaia.load(extra_ids=a["gaia"].dropna().astype("int64").to_numpy(), rel=rel)
 
+    def gaia_dr4() -> None:
+        # (all of DR4, for a switch back from DR3)
+        gaia.load_precise(rel=gaia.DR4)
+        gaia.load_field(rel=gaia.DR4)
+        gaia_core(gaia.DR4)
+
+    dr4 = gaia.release() is gaia.DR4
     return [
         ("AT-HYG", athyg.load),
-        ("Gaia DR3 cross-matches (ESA)", gaia_core),
-        ("Gaia DR3 field 100-200 pc (ESA)", gaia.load_field),
+        ("Gaia DR3 cross-matches and their DR4 values (ESA)" if dr4 else "Gaia DR3 cross-matches (ESA)", gaia_core),
+        ("Gaia DR4 within 200 pc (ESA)" if dr4 else "Gaia DR3 field 100-200 pc (ESA)", gaia.load_field),
         (f"{gaia.release().label} beyond 200 pc, parallaxes better than 1 % (ESA)", gaia.load_precise),
         ("Hipparcos 2007 (ESA)", gaia.load_hipparcos),
         ("HYG", hyg.load),
@@ -50,9 +58,9 @@ def steps() -> list[tuple[str, Callable[[], object]]]:
         # (the names resolved by HyperLEDA are cached: a later run asks only for what is missing)
         ("NED-D and HyperLEDA", nedd.galaxies),
     ] + [(f"{name} (JPL Horizons)", lambda k=key, i=pid, a=start, b=stop: probes.fetch(k, i, a, b)) for key, pid, name, _, start, stop in probes.PROBES] + (
-        # Gaia DR4 while the build still takes DR3: its first download (hours) goes on in the
-        # background of the next runs, last, until the deadline (gaia.DEADLINE_ENV)
-        [] if gaia.release() is gaia.DR4 else [("Gaia DR4 beyond 200 pc, for the switch (ESA)", lambda: gaia.load_precise(rel=gaia.DR4))]
+        # Gaia DR4 while a build takes DR3: its first download (hours) goes on in the background of
+        # the next runs, last, until the deadline (gaia.DEADLINE_ENV)
+        [] if dr4 else [("Gaia DR4, for the switch (ESA)", gaia_dr4)]
     )
 
 

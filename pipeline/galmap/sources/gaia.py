@@ -193,10 +193,56 @@ DR4_QUERIES = {
         f"WHERE t.source_id >= {{lo}} AND t.source_id < {{hi}} AND {ACC_WHERE}"
     ),
 }
-DR4_COLS = {"precise": DR4_COLUMNS, "precise_acc": DR4_ACC_COLUMNS}
+#: Gaia DR4 within about 200 pc (docs/GAIA_DR4.md): every source above the field's smallest
+#: parallax measured to better than about 11 % (FIELD_WHERE's download margin, without its upper
+#: limit, so that the GCNS's 100 pc are in it too): standard solutions that DR4 does not mark
+#: unreliable, with at least 10 visibility periods, and the binaries' orbit solutions (which have
+#: neither flag nor periods). Not the solutions of the source environment and of crowded fields,
+#: which carry no reliability flag and are mostly spurious this close (in one piece towards the
+#: Galactic Centre 7,400 faint ones against 4,800 reliable standard solutions, December 2026); a
+#: DR3 star whose counterpart is one of them keeps its DR3 values (add_dr3_coverage).
+NEAR_WHERE_DR4 = (
+    f"g.parallax > {FIELD_MIN_PLX} AND g.parallax_over_error > 9 AND ("
+    "(g.astrometry_origin = 'all_source_astrometry' AND g.unreliable_astrometry = 'false' "
+    "AND g.visibility_periods_used >= 10) "
+    "OR g.astrometry_origin = 'nss_two_body_orbit' OR g.astrometry_origin = 'nss_multiple_orbits')"
+)
+#: the binaries with an acceleration solution within about 200 pc (as ACC_WHERE)
+NEAR_ACC_WHERE = (
+    f"g.astrometry_origin = '{NSS_ACCELERATION}' AND t.parallax > {FIELD_MIN_PLX} "
+    "AND t.parallax / t.parallax_error > 9"
+)
+#: DR4's radial velocity (km/s), in the rows within 200 pc and of the catalogue stars
+RV_COLUMNS = "g.radial_velocity, g.radial_velocity_error"
+DR4_COUNTS["near"] = (
+    f"SELECT COUNT(*) AS n FROM {DR4.schema}.gaia_source AS g "
+    f"WHERE g.source_id >= {{lo}} AND g.source_id < {{hi}} AND {NEAR_WHERE_DR4}"
+)
+DR4_COUNTS["near_acc"] = (
+    f"SELECT COUNT(*) AS n FROM {DR4.schema}.{NSS_ACCELERATION} AS t "
+    f"JOIN {DR4.schema}.gaia_source AS g ON g.source_id = t.source_id "
+    f"WHERE t.source_id >= {{lo}} AND t.source_id < {{hi}} AND {NEAR_ACC_WHERE}"
+)
+DR4_QUERIES["near"] = (
+    f"SELECT {{cols}} FROM {DR4.schema}.gaia_source AS g "
+    f"LEFT OUTER JOIN {DR4.dr3_neighbourhood} AS n ON n.source_id = g.source_id "
+    f"WHERE g.source_id >= {{lo}} AND g.source_id < {{hi}} AND {NEAR_WHERE_DR4}"
+)
+DR4_QUERIES["near_acc"] = (
+    f"SELECT {{cols}} FROM {DR4.schema}.{NSS_ACCELERATION} AS t "
+    f"JOIN {DR4.schema}.gaia_source AS g ON g.source_id = t.source_id "
+    f"LEFT OUTER JOIN {DR4.dr3_neighbourhood} AS n ON n.source_id = t.source_id "
+    f"WHERE t.source_id >= {{lo}} AND t.source_id < {{hi}} AND {NEAR_ACC_WHERE}"
+)
+DR4_COLS = {
+    "precise": DR4_COLUMNS,
+    "precise_acc": DR4_ACC_COLUMNS,
+    "near": f"{DR4_COLUMNS}, {RV_COLUMNS}",
+    "near_acc": f"{DR4_ACC_COLUMNS}, {RV_COLUMNS}",
+}
 #: what the readiness check (`python -m galmap.sources.gaia check dr4`) looks for in the archive
 DR4_REQUIRED = {
-    f"{DR4.schema}.gaia_source": [c.split(".", 1)[1] for c in DR4_COLUMNS.split(", ") if c.startswith("g.")]
+    f"{DR4.schema}.gaia_source": [c.split(".", 1)[1] for c in f"{DR4_COLUMNS}, {RV_COLUMNS}".split(", ") if c.startswith("g.")]
     + ["visibility_periods_used", "parallax_over_error"],
     DR4.dr3_neighbourhood: [c.split(".", 1)[1] for c in DR4_COLUMNS.split(", ") if c.startswith("n.")] + ["source_id"],
     f"{DR4.schema}.{NSS_ACCELERATION}": [c.split(".", 1)[1] for c in DR4_ACC_COLUMNS.split(", ") if c.startswith("t.")],
@@ -208,7 +254,8 @@ NUMERIC = (
     "ra", "dec", "parallax", "parallax_error", "pmra", "pmdec", "ruwe", "phot_g_mean_mag", "bp_rp",
     "nu_eff_used_in_astrometry", "pseudocolour", "ecl_lat", "astrometric_params_solved",
 )
-DR4_NUMERIC = ("ref_epoch", "tentative_parallax_bias", "angular_distance", "magnitude_difference")
+DR4_NUMERIC = ("ref_epoch", "tentative_parallax_bias", "angular_distance", "magnitude_difference",
+               "radial_velocity", "radial_velocity_error")
 HIP_COLUMNS = "hip, ra, dec, plx, e_plx, pm_ra, pm_de, hp_mag, b_v"
 
 
@@ -446,13 +493,208 @@ def load_hipparcos(refresh: bool = False) -> pd.DataFrame:
     return df
 
 
-def load_field(refresh: bool = False) -> pd.DataFrame:
-    """Gaia DR3 stars between about 100 and 200 pc with precise parallaxes (see FIELD_WHERE), with
-    the parallax zero point in 'parallax_zp'."""
+def load_field(refresh: bool = False, rel: Release | None = None) -> pd.DataFrame:
+    """Gaia stars between about 100 and 200 pc with precise parallaxes (see FIELD_WHERE), with the
+    parallax zero point in 'parallax_zp'. With DR4 (`rel`, default release()): DR4's stars within
+    200 pc (load_near, so the 100 pc of the GCNS too) and the stars of the DR3 field that no DR4
+    star of the selection stands for (add_dr3_coverage: kept with DR3's values), in DR3's columns;
+    which rows pass the selection is merge.field_selection's choice, as in the build (without an
+    upper parallax limit for DR4's rows)."""
+    rel = rel or release()
     df = fetch_xmatch("field200", chunks=128, refresh=refresh)
     df["parallax_zp"] = parallax_zero_point(df)
     log.info("Gaia DR3 field stars 100-200 pc: %d", len(df))
+    if rel is DR3:
+        return df
+    from .. import merge  # (merge does not read this module)
+
+    near = load_near(refresh)
+    keep4 = merge.field_selection(near, max_plx=np.inf)[0]
+    keep3 = merge.field_selection(df)[0]
+    return add_dr3_coverage(near, df, keep4, keep3)
+
+
+#: source_id chunks of the DR4 query within 200 pc and of its acceleration query
+NEAR_CHUNKS = 256
+NEAR_ACC_CHUNKS = 64
+
+
+def load_near(refresh: bool = False) -> pd.DataFrame:
+    """Gaia DR4 within about 200 pc (NEAR_WHERE_DR4, NEAR_ACC_WHERE) in DR3's columns: one row per DR4
+    source with its DR3 number (normalise_dr4; -1: none), each star once (drop_duplicates), with
+    DR4's radial velocity; cached as gaia_dr4_near.parquet (its two queries' rows as
+    gaia_dr4_near_rows.parquet and gaia_dr4_near_acc_rows.parquet)."""
+    cache = CACHE_DIR / "gaia"
+    out = cache / f"gaia_{DR4.key}_near.parquet"
+    if out.exists() and not refresh:
+        return pd.read_parquet(out)
+    workers = int(os.environ.get(WORKERS_ENV, DR4_WORKERS))
+
+    def query(name: str, chunks: int) -> pd.DataFrame:
+        return fetch_xmatch(name, chunks, refresh=refresh, rel=DR4, part_post=reduce_dr4,
+                            out=cache / f"gaia_{DR4.key}_{name}_rows.parquet", workers=workers)
+
+    t = pd.concat([query("near", NEAR_CHUNKS), query("near_acc", NEAR_ACC_CHUNKS)], ignore_index=True)
+    near = drop_duplicates(normalise_dr4(t.drop_duplicates("source_id").reset_index(drop=True)))
+    near.to_parquet(out, index=False)
+    return near
+
+
+#: DR3 numbers per query of load_core (2,000 take the archive about 10 s, December 2026)
+CORE_IDS_PER_QUERY = 2000
+#: the columns of load_core's query: the DR3 neighbour and the DR4 source's values
+CORE_COLUMNS = (
+    "n.dr3_source_id, n.angular_distance, n.magnitude_difference, n.probable_match, "
+    "g.source_id, g.ra, g.dec, g.parallax, g.parallax_error, g.pmra, g.pmdec, g.ruwe, "
+    "g.phot_g_mean_mag, g.bp_rp, g.nu_eff_used_in_astrometry, g.pseudocolour, g.ecl_lat, "
+    f"g.ref_epoch, g.tentative_parallax_bias, g.unreliable_astrometry, g.astrometry_origin, {RV_COLUMNS}"
+)
+
+
+def _core_query(ids: np.ndarray) -> pd.DataFrame:
+    """The DR4 sources around the DR3 sources `ids` (their rows of dr3_neighbourhood) with their
+    values; binaries with an acceleration solution take their astrometry from that table."""
+    q = (f"SELECT {CORE_COLUMNS} FROM {DR4.dr3_neighbourhood} AS n "
+         f"JOIN {DR4.schema}.gaia_source AS g ON g.source_id = n.source_id "
+         f"WHERE n.dr3_source_id IN ({','.join(str(int(v)) for v in ids)})")
+    df = tap_sync(GAIA_TAP, q, timeout=900, maxrec=MAXREC)
+    if not len(df):
+        return df
+    acc = df["astrometry_origin"].astype(str) == NSS_ACCELERATION
+    if acc.any():
+        aid = sorted(set(df.loc[acc, "source_id"].astype(str)))
+        t = tap_sync(GAIA_TAP, f"SELECT t.source_id, t.ra, t.dec, t.parallax, t.parallax_error, t.pmra, t.pmdec "
+                               f"FROM {DR4.schema}.{NSS_ACCELERATION} AS t WHERE t.source_id IN ({','.join(aid)})",
+                     timeout=900, maxrec=MAXREC)
+        if len(t):
+            t = t.set_index(t["source_id"].astype(str))
+            rows = df.index[acc & df["source_id"].astype(str).isin(t.index)]
+            for c in ("ra", "dec", "parallax", "parallax_error", "pmra", "pmdec"):
+                df.loc[rows, c] = t.loc[df.loc[rows, "source_id"].astype(str), c].to_numpy()
     return df
+
+
+def load_core(ids, refresh: bool = False) -> pd.DataFrame:
+    """The rows of DR4's dr3_neighbourhood (with the DR4 sources' values, _core_query) of the Gaia DR3
+    sources `ids` of the catalogue stars, asked for by their numbers (a cross-match of ranges takes
+    the archive longer than it allows); core_dr4 picks each one's counterpart. Cached as
+    gaia_dr4_core.parquet with the numbers asked for (gaia_dr4_core_asked.npy), so that new numbers
+    cost only their queries; the pieces of a download stopped at the deadline (DownloadIncomplete)
+    are kept, and the next run goes on."""
+    cache = CACHE_DIR / "gaia"
+    out = cache / f"gaia_{DR4.key}_core.parquet"
+    asked_file = cache / f"gaia_{DR4.key}_core_asked.npy"
+    part_dir = cache / f"{DR4.key}_core_parts"
+    ids = np.unique(np.asarray(ids, dtype=np.int64))
+    ids = ids[ids >= 0]
+    if refresh:
+        shutil.rmtree(part_dir, ignore_errors=True)
+    have = pd.read_parquet(out) if out.exists() and not refresh else None
+    asked = np.load(asked_file) if have is not None and asked_file.exists() else np.array([], np.int64)
+    parts = sorted(part_dir.glob("part?????.npy")) if part_dir.exists() else []
+    done = np.unique(np.concatenate([asked, *[np.load(f) for f in parts]])) if parts else asked
+    todo = np.setdiff1d(ids, done)
+    if len(todo):
+        part_dir.mkdir(parents=True, exist_ok=True)
+        k0 = 1 + max((int(f.stem[4:]) for f in parts), default=-1)
+        blocks = [todo[i : i + CORE_IDS_PER_QUERY] for i in range(0, len(todo), CORE_IDS_PER_QUERY)]
+        log.info("Gaia DR4 values of the catalogue stars: %d of %d DR3 numbers to ask for, in %d queries", len(todo), len(ids), len(blocks))
+
+        def get(i: int) -> None:
+            df = _core_query(blocks[i])
+            base = part_dir / f"part{k0 + i:05d}"
+            # (the numbers last: a piece counts as asked once both files are whole)
+            df.to_csv(base.with_suffix(".csv.tmp"), index=False)
+            base.with_suffix(".csv.tmp").replace(base.with_suffix(".csv"))
+            np.save(base.with_suffix(".tmp.npy"), blocks[i])
+            base.with_suffix(".tmp.npy").replace(base.with_suffix(".npy"))
+            if (i + 1) % 50 == 0 or i + 1 == len(blocks):
+                log.info("Gaia DR4 values of the catalogue stars: query %d of %d", i + 1, len(blocks))
+
+        workers = int(os.environ.get(WORKERS_ENV, DR4_WORKERS))
+        _run_parts(list(range(len(blocks))), get, workers, _deadline(), "Gaia DR4 values of the catalogue stars", len(blocks))
+        parts = sorted(part_dir.glob("part?????.npy"))
+    if parts:
+        frames = [] if have is None else [have]
+        for f in parts:
+            try:
+                df = pd.read_csv(f.with_suffix(".csv"), dtype=str, keep_default_na=False)
+            except pd.errors.EmptyDataError:  # numbers without a DR4 neighbour
+                continue
+            if len(df):
+                frames.append(_core_rows(df))
+        have = pd.concat(frames, ignore_index=True) if frames else _core_rows(pd.DataFrame(columns=[c.split(".")[1] for c in CORE_COLUMNS.split(", ")]))
+        cache.mkdir(parents=True, exist_ok=True)
+        have.to_parquet(out, index=False)
+        np.save(asked_file, np.union1d(done, ids))
+        shutil.rmtree(part_dir, ignore_errors=True)
+    elif have is None:
+        have = _core_rows(pd.DataFrame(columns=[c.split(".")[1] for c in CORE_COLUMNS.split(", ")]))
+    return have
+
+
+def _core_rows(df: pd.DataFrame) -> pd.DataFrame:
+    """load_core's rows, numeric (the probable match and the reliability as flags)."""
+    t = _numeric(df.copy())
+    t["source_id"] = t["source_id"].astype("int64")
+    t["dr3_source_id"] = t["dr3_source_id"].astype("int64")
+    for c in ("probable_match", "unreliable_astrometry"):
+        t[c] = _truthy(t[c]) if c in t else False
+    return t.drop(columns=[c for c in ("astrometry_origin",) if c in t])
+
+
+def core_dr4(rows: pd.DataFrame) -> pd.DataFrame:
+    """For each DR3 number of load_core's rows its nearest probable DR4 match (a DR4 source that is
+    the probable match of several DR3 sources goes to the nearest of them), in DR3's columns
+    (normalise_dr4's, with source_id the DR3 number and dr4_source_id the DR4 one); DR3 numbers
+    without one are left out."""
+    t = rows[rows["probable_match"].astype(bool)]
+    t = t.sort_values(["dr3_source_id", "angular_distance"], kind="stable").drop_duplicates("dr3_source_id")
+    t = t.sort_values(["source_id", "angular_distance"], kind="stable").drop_duplicates("source_id").reset_index(drop=True)
+    out = pd.DataFrame({"source_id": t["dr3_source_id"].to_numpy(np.int64), "dr4_source_id": t["source_id"].to_numpy(np.int64)})
+    _dr4_values(t, out)
+    return out
+
+
+#: the columns overlay_dr4 takes from DR4 (with dr4_source_id)
+OVERLAY_COLUMNS = (
+    "ra", "dec", "parallax", "parallax_error", "pmra", "pmdec", "ruwe", "phot_g_mean_mag", "bp_rp",
+    "nu_eff_used_in_astrometry", "pseudocolour", "ecl_lat", "astrometric_params_solved", "parallax_zp",
+    "ref_epoch", "radial_velocity", "radial_velocity_error",
+)
+
+
+def overlay_dr4(df: pd.DataFrame, core: pd.DataFrame) -> pd.DataFrame:
+    """The DR3 rows `df` (gaia.load's) with DR4's values (core_dr4) where DR4 measures the parallax
+    more precisely: its error, inflated by the RUWE as merge.gaia_parallax does, is smaller (DR4's
+    unreliable astrometry never). The DR3 number stays; dr4_source_id says whose values a row has
+    (-1: DR3's), ref_epoch their epoch; DR4's radial velocity comes with DR4's values."""
+    out = df.copy()
+    out["dr4_source_id"] = np.int64(-1)
+    out["ref_epoch"] = DR3.epoch
+    out["radial_velocity"] = np.nan
+    out["radial_velocity_error"] = np.nan
+    c = core.drop_duplicates("source_id").set_index("source_id")
+    sid = out["source_id"].to_numpy(np.int64)
+    idx = np.nonzero(np.isin(sid, c.index.to_numpy(np.int64)))[0]
+    sub = c.loc[sid[idx]]
+
+    def inflated(err, ruwe) -> np.ndarray:
+        return np.asarray(err, float) * np.maximum(1.0, np.nan_to_num(np.asarray(ruwe, float), nan=1.0))
+
+    e3 = inflated(out["parallax_error"].to_numpy(float)[idx], out["ruwe"].to_numpy(float)[idx])
+    e4 = inflated(sub["parallax_error"], sub["ruwe"])
+    ok4 = (sub["astrometric_params_solved"].to_numpy() != 0) & np.isfinite(sub["parallax"].to_numpy(float)) & np.isfinite(e4) & (e4 > 0)
+    better = ok4 & ~(np.isfinite(e3) & (e3 <= e4))
+    rows = idx[better]
+    for col in (*OVERLAY_COLUMNS, "dr4_source_id"):
+        if col in sub:
+            arr = out[col].to_numpy().copy()
+            arr[rows] = sub[col].to_numpy()[better]
+            out[col] = arr
+    log.info("Gaia DR4 values of the catalogue stars: %d of %d DR3 sources have a DR4 counterpart, %d of them "
+             "with a more precise parallax (these take DR4's values)", len(idx), len(out), len(rows))
+    return out
 
 
 #: source_id chunks of the precise query (each split further until it arrives complete)
@@ -623,6 +865,16 @@ def normalise_dr4(df: pd.DataFrame) -> pd.DataFrame:
     t = df if "dr3_probable" in df else reduce_dr4(df)
     dr3 = resolve_dr3(t)
     out = pd.DataFrame({"source_id": dr3, "dr4_source_id": t["source_id"].to_numpy(np.int64)})
+    _dr4_values(t, out)
+    loose = int(((dr3 >= 0) & (t["dr3_probable"].to_numpy(np.int64) != dr3)).sum())
+    log.info("Gaia DR4: %d sources, %d with their DR3 number (%d by a neighbour that is no probable match), %d unreliable",
+             len(out), int((dr3 >= 0).sum()), loose, int((out["astrometric_params_solved"] == 0).sum()))
+    return out
+
+
+def _dr4_values(t: pd.DataFrame, out: pd.DataFrame) -> None:
+    """DR4 rows' values in DR3's columns, into `out` (rows in the same order): see normalise_dr4;
+    with DR4's radial velocity where the rows have one."""
     for c in ("ra", "dec", "parallax", "parallax_error", "pmra", "pmdec", "ruwe", "phot_g_mean_mag", "bp_rp",
               "nu_eff_used_in_astrometry", "pseudocolour", "ecl_lat"):
         out[c] = pd.to_numeric(t[c], errors="coerce").to_numpy(float) if c in t else np.nan
@@ -635,10 +887,9 @@ def normalise_dr4(df: pd.DataFrame) -> pd.DataFrame:
     out["parallax_zp"] = zp.fillna(fill).to_numpy(float)
     epoch = pd.to_numeric(t["ref_epoch"], errors="coerce") if "ref_epoch" in t else pd.Series(np.nan, index=t.index)
     out["ref_epoch"] = epoch.fillna(DR4.epoch).to_numpy(float)
-    loose = int(((dr3 >= 0) & (t["dr3_probable"].to_numpy(np.int64) != dr3)).sum())
-    log.info("Gaia DR4: %d sources, %d with their DR3 number (%d by a neighbour that is no probable match), %d unreliable",
-             len(out), int((dr3 >= 0).sum()), loose, int((sol == 0).sum()))
-    return out
+    for c in ("radial_velocity", "radial_velocity_error"):
+        if c in t:
+            out[c] = pd.to_numeric(t[c], errors="coerce").to_numpy(float)
 
 
 def _groups(n: int, a: np.ndarray, b: np.ndarray) -> np.ndarray:
@@ -761,9 +1012,11 @@ def check_release(rel: Release = DR4) -> dict[str, list[str]]:
     return missing_columns(cols, required)
 
 
-def load(refresh: bool = False, extra_ids=None) -> pd.DataFrame:
+def load(refresh: bool = False, extra_ids=None, rel: Release | None = None) -> pd.DataFrame:
     """Gaia DR3 rows (unique source_ids) for the Tycho-2 and Hipparcos cross-matches, the GCNS stars
-    and any further ids (AT-HYG's own Gaia ids), with the parallax zero point in 'parallax_zp'."""
+    and any further ids (AT-HYG's own Gaia ids), with the parallax zero point in 'parallax_zp'. With
+    DR4 (`rel`, default release()) a row takes DR4's values where DR4 measures its parallax more
+    precisely (overlay_dr4: dr4_source_id, ref_epoch, DR4's radial velocity)."""
     tyc = fetch_xmatch("tycho2", chunks=48, refresh=refresh)
     hip = fetch_xmatch("hipparcos2", chunks=4, refresh=refresh)
     gcns = fetch_xmatch("gcns", chunks=16, refresh=refresh)
@@ -777,6 +1030,8 @@ def load(refresh: bool = False, extra_ids=None) -> pd.DataFrame:
     both = pd.concat(parts, ignore_index=True).drop_duplicates("source_id").reset_index(drop=True)
     both["parallax_zp"] = parallax_zero_point(both)
     log.info("Gaia DR3: %d sources (%d Tycho-2, %d Hipparcos, %d GCNS cross-matches)", len(both), len(tyc), len(hip), len(gcns))
+    if (rel or release()) is not DR3:
+        both = overlay_dr4(both, core_dr4(load_core(both["source_id"], refresh)))
     return both
 
 

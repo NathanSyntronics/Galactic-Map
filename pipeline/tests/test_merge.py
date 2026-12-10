@@ -271,3 +271,52 @@ def test_gaia_field_stars_are_added_once_and_only_with_precise_parallaxes():
     assert sorted(int(v) for v in out["gaia"].dropna()) == [222, 333]
     new = out[out["gaia"] == 333].iloc[0]
     assert new["src"] == Flag.SRC_GAIA and abs(new["plx"] - 7.02) < 1e-9
+
+
+def test_catalogue_stars_take_their_gaia_rows_dr4_values():
+    # Gaia rows with DR4's values (gaia.overlay_dr4): their epoch, the flag and DR4's radial velocity
+    a = athyg_frame([dict(id=1, gaia=222), dict(id=2, gaia=333, ra_deg=20.0)])
+    g = gaia_frame([dict(source_id=222, ref_epoch=2017.5, dr4_source_id=4222, radial_velocity=-12.5),
+                    dict(source_id=333, ra=20.0, ref_epoch=2016.0, dr4_source_id=-1, radial_velocity=np.nan)])
+    rows = merge.athyg_rows(merge.link_gaia(a, g), hyg_frame())
+    assert rows.loc[0, "epoch"] == 2017.5 and rows.loc[0, "src"] == Flag.SRC_ATHYG | Flag.GAIA_DR4
+    assert rows.loc[0, "rv"] == -12.5 and rows.loc[0, "rv_gaia"]
+    assert rows.loc[1, "epoch"] == 2016.0 and rows.loc[1, "src"] == Flag.SRC_ATHYG and np.isnan(rows.loc[1, "rv"])
+    # a new GCNS row takes them from the Gaia table too
+    g2 = pd.concat([g, gaia_frame([dict(source_id=999, ra=30.0, parallax=40.0, ruwe=1.1, ref_epoch=2017.5,
+                                        dr4_source_id=4999, radial_velocity=3.0)])], ignore_index=True)
+    out = merge.merge_gcns(rows, gcns_frame([dict(source_id=999, ra=30.0, plx=40.0, ruwe=1.4)]), g2)
+    new = out[out["gaia"] == 999].iloc[0]
+    assert new["epoch"] == 2017.5 and new["src"] == Flag.SRC_GCNS | Flag.GAIA_DR4
+    assert new["rv"] == 3.0 and new["rv_gaia"] and new["ruwe"] == 1.1
+
+
+def test_census_values_replace_dr4_values():
+    a = athyg_frame([dict(id=3, gaia=600, ra_deg=100.0, dec=5.0)])
+    g = gaia_frame([dict(source_id=600, ra=100.0, dec=5.0, ref_epoch=2017.5, dr4_source_id=4600, radial_velocity=1.0)])
+    s = merge.athyg_rows(merge.link_gaia(a, g), hyg_frame())
+    assert s.loc[0, "src"] & Flag.GAIA_DR4
+    out = merge.merge_census(s, census_frame([dict(census_row=3, census_name="Single", system_row=3, gaia=600, ra=100.0, dec=5.0, plx=101.0)]))
+    single = out[out["census_name"] == "Single"].iloc[0]
+    assert single["plx"] == 101.0 and single["epoch"] == 2016.0 and not single["src"] & Flag.GAIA_DR4
+
+
+def test_dr4_field_takes_the_stars_inside_100_pc_the_catalogue_lacks():
+    a = athyg_frame([dict(id=1, gaia=222)])
+    s = merge.athyg_rows(merge.link_gaia(a, gaia_frame([dict(source_id=222, parallax=7.0)])), hyg_frame())
+    base = dict(ra=10.0, dec=0.0, parallax=7.0, parallax_error=0.1, pmra=0.0, pmdec=0.0, ruwe=1.0, phot_g_mean_mag=15.0,
+                bp_rp=2.0, parallax_zp=-0.02, astrometric_params_solved=31, ref_epoch=2017.5, radial_velocity=np.nan)
+    field = pd.DataFrame([
+        {**base, "source_id": 222, "dr4_source_id": 4222},                            # in the catalogue already
+        {**base, "source_id": 666, "dr4_source_id": 4666, "parallax": 12.0},          # inside 100 pc, no GCNS star
+        {**base, "source_id": -1, "dr4_source_id": 4777, "parallax": 30.0, "radial_velocity": -5.0},  # only DR4 has it
+        {**base, "source_id": -1, "dr4_source_id": 4888, "parallax": 30.0, "astrometric_params_solved": 0},  # unreliable
+        {**base, "source_id": 888, "dr4_source_id": -1, "ref_epoch": 2016.0},          # a DR3 star DR4 lacks
+    ])
+    out = merge.add_gaia_field(s, field, max_plx=np.inf)
+    assert sorted(int(v) for v in out["gaia"].dropna()) == [222, 666, 888]
+    dr4_only = out[out["gaia_dr4"] == 4777].iloc[0]
+    assert dr4_only["src"] == Flag.SRC_GAIA | Flag.GAIA_DR4 and dr4_only["epoch"] == 2017.5
+    assert dr4_only["rv"] == -5.0 and dr4_only["rv_gaia"]
+    kept = out[out["gaia"] == 888].iloc[0]
+    assert kept["src"] == Flag.SRC_GAIA and kept["epoch"] == 2016.0
