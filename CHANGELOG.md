@@ -2,6 +2,17 @@
 
 Every round of changes that goes live raises the version by 0.01 (README, *Versions*).
 
+## 1.35 (2026-12-10)
+
+* The build of the map's data downloads Gaia DR4 in the background, for the switch in version
+  2.0; the map itself is unchanged. The first download takes hours and goes on over the next runs.
+  With DR4 the stars beyond 200 pc also include the binaries and the stars of DR4's other
+  pipelines that its main table gives no visibility periods, every star once, and no star of the
+  DR3 selection is lost (docs/GAIA_DR4.md).
+* Downloads from the Gaia archive ask for smaller pieces where the archive stops a query at its
+  time limit, ask for three pieces at once, and stop at a deadline so that the rest of the build
+  has time; a query the archive cannot parse is no longer asked again for an hour.
+
 ## 1.34 (2026-12-10)
 
 * New slider in the jump network's settings, *Look for detours within* (shown while *Connect

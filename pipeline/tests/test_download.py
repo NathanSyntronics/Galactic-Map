@@ -13,7 +13,7 @@ class _Resp:
 
     def raise_for_status(self):
         if self.status_code >= 400:
-            raise requests.HTTPError(f"{self.status_code} Server Error")
+            raise requests.HTTPError(f"{self.status_code} Server Error", response=self)
 
 
 class _Session:
@@ -102,3 +102,18 @@ def test_a_refusal_is_raised_at_once(monkeypatch):
     monkeypatch.setattr(download, "session", lambda: s)
     assert download.request("POST", "https://example.org/x", no_retry=(403,)).content == b"ok"
     assert pauses == [2]
+
+
+def test_a_query_the_service_cannot_parse_is_not_asked_again(monkeypatch):
+    s = _Session([_Resp(400), _Resp(200, "n\n1\n")])
+    monkeypatch.setattr(download, "session", lambda: s)
+    monkeypatch.setattr(download.time, "sleep", lambda t: None)
+    with pytest.raises(requests.HTTPError):
+        download.tap_sync("https://example.org/tap", "SELECT CASE WHEN")
+    assert s.calls == 1
+    # a status the caller handles itself (the Gaia archive's 60 s limit: 408) is raised at once too
+    s = _Session([_Resp(408), _Resp(200, "n\n1\n")])
+    monkeypatch.setattr(download, "session", lambda: s)
+    with pytest.raises(requests.HTTPError):
+        download.tap_sync("https://example.org/tap", "SELECT 1", no_retry=(400, 408))
+    assert s.calls == 1

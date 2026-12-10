@@ -14,7 +14,13 @@ def test_a_failing_source_does_not_stop_the_others():
     assert done == ["a", "b"]
 
 
-def test_every_source_has_a_step():
+def test_every_source_has_a_step(monkeypatch):
+    from galmap.sources import gaia
+
+    monkeypatch.delenv(gaia.RELEASE_ENV, raising=False)
     names = [n for n, _ in prefetch.steps()]
-    assert len(names) == len(set(names)) == 26
+    # (while the build takes Gaia DR3, DR4 is downloaded last, for the switch)
+    assert len(names) == len(set(names)) == 27 and "DR4" in names[-1]
     assert all(callable(fn) for _, fn in prefetch.steps())
+    monkeypatch.setenv(gaia.RELEASE_ENV, "dr4")
+    assert len(prefetch.steps()) == 26

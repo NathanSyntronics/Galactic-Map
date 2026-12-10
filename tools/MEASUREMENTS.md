@@ -170,3 +170,28 @@ second; over the internet, loading the data takes most of the time. A Sun–Bete
 * 200,000 values are saved in IndexedDB in about 40 ms and loaded in about 50 ms.
 * A dataset of 176,000 rows and 9.3 MB (1.7 MB compressed) is read and applied in about 0.3 s on a
   desktop computer and takes about 17 MB of memory.
+
+## Gaia DR4 (December 2026)
+
+* The archive: anonymous queries may compute for 60 s, sync and async (the async
+  `EXECUTIONDURATION` cannot be raised: 500); then 408. Its ADQL has no `CASE WHEN` (400). A piece
+  of 8,156 sources of the precise query took 4 s to count and 11 s to fetch.
+* A sample of 32 of 128 equal-area `source_id` pieces (a quarter of the sky, ×4, ±1σ): the
+  standard selection (`gaia_source`, ϖ < 5.1 mas, ϖ/σ > 90, ≥ 10 visibility periods) 10.4 M ±
+  0.9 M (DR3's query: 5.8 M rows, 3.6 M stars after the 1 % cut); binaries passing by their binary
+  solution's parallax but left out by the visibility periods 1.82 M ± 0.17 M (orbit 0.95 M,
+  acceleration 0.87 M; 15–20 % of each piece).
+* One piece (1/128 of the sky) by `astrometry_origin`, ϖ < 5.1 mas and ϖ/σ > 90 in `gaia_source`:
+  all_source_astrometry 50,545 (visibility periods 10–37), gaia_source_environment 1,328, orbits
+  3,103, multiple orbits 14 (all three 0 periods), acceleration 0 (no parallax there: 4,099 in
+  `nss_acceleration_astro`). Single-star visibility periods (`all_source_astrometry`) of sampled
+  sources of the other pipelines: environment 13 or more (median 23), orbits 23 or more (median 29).
+* `all_source_astrometry.duplicated_source`: about 1.2 % of the selection (127,000 by the sample),
+  but `astrometric_duplicate_source_id` is the source's own number: `gaia_source` lists them once
+  (no pair within 120 mas in the piece below).
+* A fifth of that piece (1/640 of the sky), the whole combination (1.35): DR4 9,522 sources
+  (8,857 from `gaia_source`, 665 with an acceleration solution), 9,450 with their DR3 number (85 by a
+  neighbour that is no probable match), 39 unreliable; 42 stars of the DR3 selection kept from DR3;
+  8,296 stars in the selection, against 3,473 with DR3; every star of the DR3 selection once.
+  Before (DR3's query on DR4, without the binaries): 506 of 4,688 stars of DR3's query without a
+  DR4 counterpart in the selection, 394 of them binaries.

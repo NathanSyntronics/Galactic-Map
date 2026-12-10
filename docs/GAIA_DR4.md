@@ -1,102 +1,89 @@
 # Gaia DR4
 
-Gaia Data Release 4 is announced for **2 December 2026**. It is based on 66 months of data, where
-DR3 used 34, and has about 2 billion sources in `gaia_source`. Parallax errors shrink roughly with the
-square root of the time span, so they come out about 1.4 times smaller than in DR3. Proper motions
-improve by about 2.7 times. This document describes what the map takes from DR4, what the
-pipeline already does for it, and what still has to be checked once the data is out.
+Gaia Data Release 4 (2 December 2026) is based on 66 months of data, where DR3 used 34: its
+parallaxes are about 1.4 times, its proper motions about 2.7 times as precise. The map takes from
+it the stars beyond 200 pc with parallaxes better than 1 %. This document describes which stars
+those are, how the pipeline downloads them and how the build switches over.
 
-The DR4 details here come from ESA's draft data model of 26 June 2026
-(`gaia-dr4-prerelease-draft-data-model_2026-06-26`, on ESA's public Gaia FTP server). Column
-names may still change before the release.
+**State:** the build of the map's data downloads DR4 in the background, while the stars beyond
+200 pc still come from DR3. Once the download is complete, DR4 becomes the default (version 2.0).
 
-## What DR4 means for the map
+## Which stars
 
-| | Gaia DR3 (today) | Gaia DR4 (estimate) |
-|---|---|---|
-| Archive query beyond 200 pc (ϖ/σ > 90) | 5.8 million rows | about 9.5 million rows |
-| Stars beyond 200 pc with parallaxes better than 1 % | 4.4 million | about 7 million |
-| … of them new to the map | 3.6 million | about 6 million |
-| Site (all tiles) | about 357 MB | about 480 MB |
-| First download from the archive | (cached) | about 1.6 times as long as DR3's |
+* **The selection** is DR3's: a parallax below 5.1 mas and above 90 times its error at the archive
+  (`PRECISE_WHERE_DR4`), then better than 1 % after the zero point and the RUWE inflation of the
+  error (`bulk.PRECISE`), as for every Gaia star of the map.
+* **Visibility periods.** DR3's query also asks for at least 10 visibility periods. DR4's
+  `gaia_source` gives the solutions of its other pipelines (the source environment, crowded fields,
+  the non-single-star models) no visibility periods at all (0), although their observations have
+  plenty. The condition therefore holds for the standard solutions only (`astrometry_origin` is
+  `all_source_astrometry`); otherwise all those stars, many binaries among them, would be missing.
+* **Binaries with an acceleration solution.** `gaia_source` has no parallax for them; their
+  astrometry comes from `nss_acceleration_astro` (the second query, `precise_acc`), their photometry
+  from `gaia_source`. The orbit solutions' astrometry is in `gaia_source` itself.
+* **Each star once:**
+  1. *DR3 numbers.* A DR4 star keeps the number of its DR3 counterpart, so that it keeps its
+     designation, its SIMBAD names, its planets and imported attributes. The counterpart is the
+     nearest probable match of `dr3_neighbourhood` (closer than 60 mas, −0.25 ≤ ΔG ≤ 0.35); a DR3
+     source that has split into two DR4 sources goes to the nearer one. A star without a probable
+     match takes the DR3 number of a neighbour within 250 mas of about the same brightness
+     (|ΔG| ≤ 0.5) that no other DR4 star has (`resolve_dr3`).
+  2. *Stars measured twice.* Of entries closer than 120 mas with about the same brightness and
+     parallax (within 10 %), only the better measured one stays (`drop_duplicates`). DR4's
+     `gaia_source` lists the sources it found twice only once already (`all_source_astrometry`
+     marks them as *duplicated*, with their own number as the duplicate's); this is a safety net.
+  3. *No star of DR3 is lost.* A star of the DR3 selection (passing the same selection with its DR3
+     values) whose number no DR4 star of the selection has is the same star as a DR4 star without
+     a DR3 number within 250 mas of it (its position moved to J2017.5), of about the same brightness
+     and parallax, which then takes its number; otherwise it is kept with its DR3 values
+     (`add_dr3_coverage`). So a star that DR4 measures worse, or not at all, stays on the map.
+  4. *The core catalogue.* Stars the core catalogue already has (by their DR3 number) are skipped,
+     and Gaia rows next to a core star without Gaia astrometry join the core to be merged with it,
+     as with DR3.
+* **Designations.** A star with a DR3 number is designated "Gaia DR3 …", any other one
+  "Gaia DR4 …".
+* **Epoch and zero point.** DR4's positions are at J2017.5 (`ref_epoch`); `derive.positions`
+  moves them to J2016.0, the epoch of the tiles. The parallax zero point is DR4's own
+  `tentative_parallax_bias` (where missing, the median of the others); the stars kept from DR3
+  keep DR3's zero point (Lindegren et al. 2021).
+* **Within 200 pc** everything stays DR3 for now: the GCNS within 100 pc, the 100–200 pc field and
+  the cross-matches with Hipparcos and Tycho-2 (see "Later").
 
-Basis of the estimate: with errors 1.39 times smaller, the 1 % limit of DR4 corresponds to
-ϖ/σ > 72 in DR3. The star counts scale like the DR3 counts above that limit.
+## Download
 
-The stars within 200 pc stay as they are for now: the GCNS within 100 pc, the 100–200 pc field and
-the cross-matches with Hipparcos and Tycho-2. All of these are DR3-based. A later step could
-move them to DR4 too (see "Later" below).
+`pipeline/galmap/sources/gaia.py`, `load_precise` and `fetch_xmatch`:
 
-## What changes between the releases
+* Both queries are asked for in pieces of the `source_id` range, each checked against a count of
+  its sources (the anonymous service cuts large results off without saying so). A piece with too
+  many sources is halved, and so is one the archive stops at its time limit: anonymous queries
+  may compute for 60 s, also asynchronous ones, and the archive answers 408. A query the archive
+  cannot parse (400) fails at once instead of being asked again for an hour.
+* Three pieces are asked for at once (`GALMAP_GAIA_WORKERS`). Each piece is written to the cache
+  whole or not at all, so a run that is stopped leaves no piece that looks complete.
+* **Deadline.** No new piece is started after `GALMAP_DOWNLOAD_DEADLINE` (Unix time; the workflow
+  sets it 4.5 hours into the job): what arrived stays in the cache, the next run goes on from
+  there (`DownloadIncomplete`), and the rest of the job has time.
+* **Cache files.** `gaia_dr4_precise_main.parquet` and `gaia_dr4_precise_acc.parquet` hold the two
+  queries' rows, one per DR4 source (`reduce_dr4`); `gaia_dr4_precise.parquet` the combined table
+  the build reads (`combine_dr4`). The pieces are kept in `dr4_precise_parts` and
+  `dr4_precise_acc_parts` until a query is complete. The DR3 cache stays as it is.
+* While the build takes DR3, `python -m galmap.prefetch` downloads DR4 last, for the switch. A build
+  with DR4 whose download is not complete yet takes DR3 for that run, with a warning on the run's
+  page, so that the site can always be built.
 
-* **New source numbers.** DR4 assigns its own `source_id`s ("Gaia DR4 …"), which are not
-  stable against DR3. Their encoding is the same: a HEALPix level-12 pixel in bits 36–63, so the
-  pipeline's chunking by `source_id` range works unchanged. The same number can belong to
-  different stars in DR3 and DR4.
-* **`dr3_neighbourhood`.** For every DR4 source, this table lists its DR3 neighbours within 2″:
-  `dr3_source_id`, `angular_distance` (mas, after moving the DR4 position back to J2016.0),
-  `magnitude_difference` (G, DR4 − DR3) and `probable_match`. A probable match is closer than
-  60 mas and has −0.25 ≤ ΔG ≤ 0.35.
-* **Epoch.** Positions are at J2017.5 (`ref_epoch`), not J2016.0.
-* **Parallax zero point.** Each row has a `tentative_parallax_bias`, to be subtracted from the
-  parallax. It replaces the Lindegren et al. (2021) recipe of DR3.
-* **No `astrometric_params_solved`.** Instead there are `astrometry_origin` (which processing
-  produced the solution: AGIS, the source-environment or crowded-field pipeline, or a
-  non-single-star model) and `unreliable_astrometry`. The unreliable flag is set when the
-  uncertainty factor R exceeds 1.2, when there are too few visibility periods, or for some
-  duplicated sources.
-* **Cross-matches.** `hipparcos2_best_neighbour` and `tycho2tdsc_merge_best_neighbour` exist in
-  DR4 too.
+## Switching
 
-## What the pipeline does (ready now)
-
-`pipeline/galmap/sources/gaia.py`:
-
-* **`Release`** describes a data release: schema, designation prefix, epoch, zero point and
-  neighbourhood table. `DR3` stays the default. `DR4` is selected by the build option
-  `--gaia-release dr4` or by the environment variable `GALMAP_GAIA_RELEASE=dr4`. The GitHub
-  workflow sets that variable from the repository variable `GAIA_RELEASE`.
-* **The DR4 query** (`DR4_QUERIES["precise"]`) uses the same limits as the DR3 query
-  (`PRECISE_WHERE`). It joins `dr3_neighbourhood`, so each source comes once per DR3 neighbour.
-  For that reason every source-id range is checked by its number of *distinct* sources, compared
-  with `COUNT(*)` on `gaia_source`. The ranges are kept half as large to allow for the extra rows.
-* **`normalise_dr4`** turns the rows into the columns the pipeline reads from DR3:
-  * `source_id` becomes the DR3 number of the same star (`dr3_counterparts`), or −1 where
-    there is none. The DR4 number moves to `dr4_source_id`.
-  * The DR3 counterpart is the nearest probable match. When a DR3 source has split into two
-    DR4 sources, it goes to the nearer of them only.
-  * `astrometric_params_solved` becomes 95 when there is a pseudocolour (six parameters), else 31,
-    and 0 for unreliable astrometry. The bulk selection only takes 31 and 95, so unreliable stars
-    are left out.
-  * `parallax_zp` takes `tentative_parallax_bias`, or the median of the others where it is
-    missing.
-  * `ref_epoch` is the epoch of the position. `derive.positions` moves the star to J2016.0, the
-    epoch of the tiles.
-* **Designations.** A DR4 star with a DR3 counterpart keeps its "Gaia DR3 …" designation, its
-  SIMBAD identifiers and its planets. Imported attributes keyed by "Gaia DR3 …" keep working too.
-  A star DR3 does not have is designated "Gaia DR4 …".
-* **Duplicates.** Stars the core catalogue already has (by their DR3 number) are skipped, exactly
-  as with DR3.
-* **Cache.** DR4 has its own cache files (`gaia_dr4_precise.parquet`), so the DR3 cache stays
-  valid alongside it.
-* **Readiness check.** `python -m galmap.sources.gaia check dr4` asks the archive's `TAP_SCHEMA`
-  whether every table and column the DR4 query reads is there. Exit codes: 0 means ready,
-  1 means something is missing (it is listed), 2 means the archive does not answer.
+* The repository variable `GAIA_RELEASE` (`dr3` or `dr4`; Settings → Secrets and variables →
+  Actions → Variables) chooses the release of a run; without it the run takes the default.
+* `cd pipeline && python -m galmap.sources.gaia check dr4` asks the archive's `TAP_SCHEMA` whether
+  every table and column the DR4 queries read is there (exit code 0: ready, 1: something is
+  missing, listed; 2: the archive does not answer).
+* `python -m galmap.build --gaia-release dr4` builds with DR4 locally (or
+  `GALMAP_GAIA_RELEASE=dr4`).
+* After the switch, check the stats in `manifest.json` (`stats`, `params.gaiaReleaseBeyond200pc`)
+  and a few known stars with `python -m galmap.verify`. To go back, set `GAIA_RELEASE` to `dr3`.
 
 Tests: `pipeline/tests/test_gaia_dr4.py`.
-
-## Switching on the release day
-
-1. Run `cd pipeline && python -m galmap.sources.gaia check dr4` and fix any column names that
-   changed (`DR4_COLUMNS`, `DR4_REQUIRED`, `Release.zero_point`).
-2. Check the boolean columns in the archive's CSV (`probable_match`, `unreliable_astrometry`).
-   `_truthy` reads `true`/`True`/`t`/`1`.
-3. Set the repository variable `GAIA_RELEASE` to `dr4` (Settings → Secrets and variables →
-   Actions → Variables) and start the workflow. The first run downloads the DR4 sample (some
-   hours; an interrupted run continues where it stopped). The DR3 cache stays as it is.
-4. Compare the stats in `manifest.json` (`stats`, `params.gaiaReleaseBeyond200pc`) with the
-   estimate above, and check a few known stars with `python -m galmap.verify`.
-5. To go back, set `GAIA_RELEASE` to `dr3` (or delete it).
 
 ## Open points
 
@@ -104,8 +91,8 @@ Tests: `pipeline/tests/test_gaia_dr4.py`.
   asymmetric ΔG window of `probable_match`). The colour–temperature relations of the map were
   made for DR3 colours. The difference is a few hundredths of a magnitude, so it is not visible
   on the map, but it is worth a check.
-* **Parallax bias.** The draft calls it "tentative". If the release brings a recipe like
-  Lindegren's instead, it replaces `normalise_dr4`'s use of the column.
+* **Parallax bias.** DR4 calls it "tentative". If a recipe like Lindegren's follows, it replaces
+  `normalise_dr4`'s use of the column.
 * **SIMBAD** will list DR4 identifiers only some time after the release. Until then a star
   without a DR3 number has no SIMBAD names.
 
@@ -114,5 +101,5 @@ Tests: `pipeline/tests/test_gaia_dr4.py`.
 * **The core catalogue on DR4.** This means the cross-matches with Hipparcos and Tycho-2 (both
   tables exist in DR4) and the 100–200 pc field. The GCNS is based on EDR3; within 100 pc it would
   stay the list of stars, with DR4 astrometry through `dr3_neighbourhood`.
-* **More stars at 2 %.** With DR4 a 2 % limit would mean about 25 million stars and a site of
-  about 1 GB, the limit of GitHub Pages.
+* **More stars at 2 %.** With DR4 a 2 % limit would bring the site close to 1 GB, the limit of
+  GitHub Pages.

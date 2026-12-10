@@ -436,8 +436,9 @@ It handles the following cases:
   parallax is better than 1 % (errors inflated by the RUWE; downloaded with a margin, ϖ/σ > 90,
   5.8 million rows) and that is not already in the catalogue: 3.6 million stars. They go through
   the bulk path chunk by chunk (`docs/SCALING.md`): their designation is their Gaia DR3 number;
-  wide binaries among them are not searched for. Gaia DR4 (2 December 2026) can replace DR3 for
-  these stars with one setting, keeping their DR3 designations ([`docs/GAIA_DR4.md`](docs/GAIA_DR4.md)).
+  wide binaries among them are not searched for. Gaia DR4 (2 December 2026) is to replace DR3 for
+  these stars, keeping their DR3 designations; the build already downloads it
+  ([`docs/GAIA_DR4.md`](docs/GAIA_DR4.md)).
 * **Quality cut.** Stars with a parallax error above 100 % or beyond 15 kpc are dropped. The
   app can additionally hide stars by distance uncertainty (5 % by default; named stars stay).
 

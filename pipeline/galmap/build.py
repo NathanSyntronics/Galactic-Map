@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import gc
 import logging
+import os
 import re
 import time
 from pathlib import Path
@@ -248,6 +249,18 @@ def build(
     (docs/GAIA_DR4.md); everything else stays Gaia DR3."""
     t0 = time.time()
     rel = gaia.release(gaia_release)
+    if precise and rel is not gaia.DR3:
+        # a first download that did not end by the deadline goes on in the next run; until then the
+        # stars beyond 200 pc come from DR3, so that the site can still be built
+        try:
+            gaia.load_precise(refresh, rel)
+        except gaia.DownloadIncomplete as err:
+            text = f"{rel.label} is not downloaded completely yet ({err}): the stars beyond 200 pc come from Gaia DR3 this time"
+            log.warning(text)
+            if os.environ.get("GITHUB_ACTIONS") == "true":
+                # (an annotation on the run's summary page)
+                print(f"::warning title=Gaia DR4 not complete::{text.replace('%', '%25')}", flush=True)
+            rel = gaia.DR3
     phot = Photometry(load_mamajek(fetch(MAMAJEK_URL, MAMAJEK_FILE, refresh=refresh)))
 
     a = athyg.load(refresh)

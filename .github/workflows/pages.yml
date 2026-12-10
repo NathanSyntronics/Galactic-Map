@@ -33,6 +33,11 @@ jobs:
       # taken when a source of them is down or refuses (pipeline/galmap/galaxies.py, nedd.py)
       GALMAP_SITE_DATA: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/data/
     steps:
+      # downloads stop starting new pieces 4.5 hours into the job (Gaia DR4's first download takes
+      # hours): what arrived is cached, the rest of the job has time, and the next run goes on
+      - name: Set the download deadline
+        run: echo "GALMAP_DOWNLOAD_DEADLINE=$(( $(date +%s) + 270 * 60 ))" >> "$GITHUB_ENV"
+
       - uses: actions/checkout@v4
 
       - uses: actions/setup-python@v5

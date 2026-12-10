@@ -49,7 +49,11 @@ def steps() -> list[tuple[str, Callable[[], object]]]:
         ("Wikidata galaxies", galaxies.load_wikidata),
         # (the names resolved by HyperLEDA are cached: a later run asks only for what is missing)
         ("NED-D and HyperLEDA", nedd.galaxies),
-    ] + [(f"{name} (JPL Horizons)", lambda k=key, i=pid, a=start, b=stop: probes.fetch(k, i, a, b)) for key, pid, name, _, start, stop in probes.PROBES]
+    ] + [(f"{name} (JPL Horizons)", lambda k=key, i=pid, a=start, b=stop: probes.fetch(k, i, a, b)) for key, pid, name, _, start, stop in probes.PROBES] + (
+        # Gaia DR4 while the build still takes DR3: its first download (hours) goes on in the
+        # background of the next runs, last, until the deadline (gaia.DEADLINE_ENV)
+        [] if gaia.release() is gaia.DR4 else [("Gaia DR4 beyond 200 pc, for the switch (ESA)", lambda: gaia.load_precise(rel=gaia.DR4))]
+    )
 
 
 def prefetch(todo: list[tuple[str, Callable[[], object]]] | None = None) -> list[str]:

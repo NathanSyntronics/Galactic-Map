@@ -26,7 +26,7 @@ def test_dr4_query():
     q = gaia.DR4_QUERIES["precise"].format(cols=gaia.DR4_COLUMNS, lo=0, hi=10)
     assert "FROM gaiadr4.gaia_source AS g" in q
     assert "LEFT OUTER JOIN gaiadr4.dr3_neighbourhood AS n ON n.source_id = g.source_id" in q
-    assert gaia.PRECISE_WHERE in q and "astrometric_params_solved" not in q
+    assert gaia.PRECISE_WHERE_DR4 in q and "astrometric_params_solved" not in q
     assert "g.tentative_parallax_bias" in q and "g.ref_epoch" in q and "n.probable_match" in q
     c = gaia.DR4_COUNTS["precise"].format(lo=0, hi=10)
     assert "gaiadr4.gaia_source" in c and "dr3_neighbourhood" not in c
@@ -146,3 +146,153 @@ def test_dr4_cache_files_are_their_own(tmp_path, monkeypatch):
     df = gaia.fetch_xmatch("precise", chunks=2, cache=tmp_path, rel=gaia.DR4, post=gaia.normalise_dr4)
     assert (tmp_path / "gaia_dr4_precise.parquet").exists() and not (tmp_path / "gaia_dr3_precise.parquet").exists()
     assert set(seen) == {"dr4"} and len(df) == 5 and "dr4_source_id" in df
+
+
+def test_the_visibility_condition_holds_for_standard_solutions_only():
+    # (gaia_source gives the source-environment, crowded-field and binary solutions 0 periods)
+    q = gaia.DR4_QUERIES["precise"].format(cols=gaia.DR4_COLUMNS, lo=0, hi=10)
+    assert "(g.visibility_periods_used >= 10 OR g.astrometry_origin <> 'all_source_astrometry')" in q
+    # the binaries with an acceleration solution: their astrometry from the binary table
+    a = gaia.DR4_QUERIES["precise_acc"].format(cols=gaia.DR4_ACC_COLUMNS, lo=0, hi=10)
+    assert "FROM gaiadr4.nss_acceleration_astro AS t" in a and "g.astrometry_origin = 'nss_acceleration_astro'" in a
+    assert "t.parallax / t.parallax_error > 90" in a and "t.parallax," in a and "dr3_neighbourhood" in a
+    assert "CASE" not in q + a  # (the archive's ADQL has no CASE)
+
+
+def reduced(**cols) -> pd.DataFrame:
+    """Rows as reduce_dr4 gives them."""
+    n = len(cols["source_id"])
+    base = {
+        "ra": [10.0] * n, "dec": [0.0] * n, "parallax": [2.0] * n, "parallax_error": [0.01] * n, "pmra": [0.0] * n,
+        "pmdec": [0.0] * n, "ruwe": [np.nan] * n, "phot_g_mean_mag": [13.0] * n, "bp_rp": [1.0] * n,
+        "nu_eff_used_in_astrometry": [np.nan] * n, "pseudocolour": [np.nan] * n, "ecl_lat": [10.0] * n,
+        "ref_epoch": [2017.5] * n, "tentative_parallax_bias": [-0.02] * n, "unreliable_astrometry": [False] * n,
+        "dr3_probable": [-1] * n, "dr3_probable_d": [np.inf] * n, "dr3_loose": [-1] * n, "dr3_loose_d": [np.inf] * n,
+    }
+    base.update(cols)
+    return pd.DataFrame(base)
+
+
+def test_reduce_dr4_keeps_the_nearest_neighbours():
+    t = gaia.reduce_dr4(gaia._numeric(dr4_rows())).set_index("source_id")
+    assert len(t) == 5
+    assert t.loc[100, "dr3_probable"] == 5853498713190525696 and t.loc[100, "dr3_probable_d"] == pytest.approx(3.5)
+    # a neighbour of the same brightness within LOOSE_MAS that is no probable match: a loose candidate
+    rows = dr4_rows()
+    rows.loc[2, ["magnitude_difference", "angular_distance"]] = ["0.1", "90"]
+    t = gaia.reduce_dr4(rows).set_index("source_id")
+    assert t.loc[200, "dr3_probable"] == -1 and t.loc[200, "dr3_loose"] == 21 and t.loc[200, "dr3_loose_d"] == 90
+    assert t.loc[100, "dr3_loose"] == -1  # (its other neighbour is 3 mag brighter)
+    assert t["unreliable_astrometry"].dtype == bool and t.loc[200, "unreliable_astrometry"]
+
+
+def test_resolve_dr3_gives_each_number_once():
+    t = reduced(
+        source_id=[1, 2, 3, 4, 5],
+        # 1 and 2 claim DR3 source 7 as probable match (2 is nearer); 3 has a loose neighbour 7 (taken),
+        # 4 and 5 the loose neighbour 8 (5 is nearer)
+        dr3_probable=[7, 7, -1, -1, -1], dr3_probable_d=[30.0, 10.0, np.inf, np.inf, np.inf],
+        dr3_loose=[-1, -1, 7, 8, 8], dr3_loose_d=[np.inf, np.inf, 80.0, 200.0, 150.0],
+    )
+    assert list(gaia.resolve_dr3(t)) == [-1, 7, -1, -1, 8]
+
+
+def test_a_star_measured_twice_stays_once_as_the_better_entry():
+    mas = 1 / 3.6e6
+    t = gaia.normalise_dr4(reduced(
+        source_id=[1, 2, 3, 4, 5],
+        # 1 and 2: 50 mas apart, the same star (2 measured better, 1 has the DR3 number); 3: 50 mas
+        # from 4 but 2 mag fainter (a companion); 5: far away
+        ra=[10.0, 10.0 + 50 * mas, 20.0, 20.0 + 50 * mas, 30.0],
+        parallax=[2.0, 2.01, 3.0, 3.0, 1.0], parallax_error=[0.02, 0.01, 0.01, 0.01, 0.01],
+        phot_g_mean_mag=[13.0, 13.1, 15.0, 13.0, 12.0],
+        dr3_probable=[11, -1, -1, -1, -1], dr3_probable_d=[5.0, np.inf, np.inf, np.inf, np.inf],
+    ))
+    out = gaia.drop_duplicates(t).set_index("dr4_source_id")
+    assert sorted(out.index) == [2, 3, 4, 5]
+    assert out.loc[2, "source_id"] == 11  # the DR3 number goes to the entry kept
+
+
+def test_the_dr3_selection_is_covered_once():
+    mas = 1 / 3.6e6
+    dr4 = gaia.normalise_dr4(reduced(
+        source_id=[1, 2, 3],
+        ra=[10.0, 20.0, 30.0], phot_g_mean_mag=[13.0, 13.0, 13.0],
+        dr3_probable=[101, -1, 103], dr3_probable_d=[5.0, np.inf, 5.0],
+    ))
+    dr3 = pd.DataFrame({
+        # 101: DR4 star 1; 102: DR4 star 2 by position (100 mas, after 1.5 years at 40 mas/yr);
+        # 103: DR4 star 3, which does not pass the selection, so it is kept from DR3; 104: nowhere in DR4;
+        # 105: not in the selection
+        "source_id": np.array([101, 102, 103, 104, 105], np.int64),
+        "ra": [10.0, 20.0, 30.0, 40.0, 50.0], "dec": [0.0, -100 * mas, 0.0, 0.0, 0.0],
+        "pmra": [0.0, 0.0, 0.0, 0.0, 0.0], "pmdec": [0.0, 40.0, 0.0, 0.0, 0.0],
+        "parallax": [2.0, 2.0, 2.0, 2.0, 2.0], "parallax_error": [0.01] * 5, "phot_g_mean_mag": [13.0] * 5,
+        "astrometric_params_solved": [31] * 5, "parallax_zp": [-0.02] * 5,
+    })
+    keep4 = np.array([True, True, False])
+    keep3 = np.array([True, True, True, True, False])
+    out = gaia.add_dr3_coverage(dr4, dr3, keep4, keep3)
+    by = out.set_index("dr4_source_id")
+    assert by.loc[1, "source_id"] == 101 and by.loc[2, "source_id"] == 102  # found by position
+    kept3 = out[out["dr4_source_id"] < 0]
+    assert sorted(kept3["source_id"]) == [103, 104]
+    assert (kept3["ref_epoch"] == gaia.DR3.epoch).all()
+    assert out["dr4_source_id"].dtype == np.int64
+
+
+def test_a_piece_over_the_archive_time_limit_is_asked_for_in_halves(monkeypatch):
+    import requests
+
+    class Resp:
+        status_code = 408
+
+    def tap_sync(endpoint, query, **kw):
+        lo, hi = map(int, query.split())
+        if hi - lo > 25:  # (the archive stops such queries at 60 s)
+            raise requests.HTTPError("408", response=Resp())
+        return pd.DataFrame({"source_id": [str(i) for i in range(lo, hi) if i % 10 == 0]})
+
+    monkeypatch.setattr(gaia, "QUERIES", {"test": "{lo} {hi}"})
+    monkeypatch.setattr(gaia, "_count", lambda name, lo, hi, rel=gaia.DR3: sum(1 for i in range(lo, hi) if i % 10 == 0))
+    monkeypatch.setattr(gaia, "tap_sync", tap_sync)
+    df = gaia._fetch_range("test", 0, 100)
+    assert sorted(df["source_id"].astype(int)) == list(range(0, 100, 10))
+    # a count over the limit too
+    monkeypatch.setattr(gaia, "_count", lambda name, lo, hi, rel=gaia.DR3: (_ for _ in ()).throw(requests.HTTPError("408", response=Resp())) if hi - lo > 50 else sum(1 for i in range(lo, hi) if i % 10 == 0))
+    assert len(gaia._fetch_range("test", 0, 100)) == 10
+
+
+def test_downloads_stop_at_the_deadline_and_go_on_later(tmp_path, monkeypatch):
+    calls = []
+
+    def fake(name, lo, hi, rel=gaia.DR3):
+        calls.append(lo)
+        return pd.DataFrame({"source_id": [str(lo + 1)]})
+
+    monkeypatch.setattr(gaia, "_fetch_range", fake)
+    monkeypatch.setenv(gaia.DEADLINE_ENV, "1")  # long past
+    with pytest.raises(gaia.DownloadIncomplete):
+        gaia.fetch_xmatch("precise", chunks=4, cache=tmp_path, rel=gaia.DR4, workers=2)
+    assert calls == [] and not (tmp_path / "gaia_dr4_precise.parquet").exists()
+    monkeypatch.delenv(gaia.DEADLINE_ENV)
+    df = gaia.fetch_xmatch("precise", chunks=4, cache=tmp_path, rel=gaia.DR4, workers=2)
+    assert len(calls) == 4 and len(df) == 4
+    # (the pieces arrived whole: no temporary files are left)
+    assert not list(tmp_path.rglob("*.tmp"))
+
+
+def test_combine_dr4_takes_the_binaries_and_the_dr3_stars_it_lacks():
+    main = gaia.reduce_dr4(gaia._numeric(dr4_rows()))
+    acc = reduced(source_id=[900], ra=[60.0], parallax=[1.5], parallax_error=[0.005], dr3_probable=[77], dr3_probable_d=[3.0])
+    dr3 = pd.DataFrame({
+        "source_id": np.array([77, 88], np.int64), "ra": [60.0, 70.0], "dec": [0.0, 0.0], "pmra": [0.0, 0.0], "pmdec": [0.0, 0.0],
+        "parallax": [1.5, 2.5], "parallax_error": [0.005, 0.005], "ruwe": [1.0, 1.0], "phot_g_mean_mag": [13.0, 12.0],
+        "bp_rp": [1.0, 1.0], "nu_eff_used_in_astrometry": [1.5, 1.5], "pseudocolour": [np.nan, np.nan], "ecl_lat": [5.0, 5.0],
+        "astrometric_params_solved": [31, 31],
+    })
+    out = gaia.combine_dr4(main, acc, dr3)
+    assert 900 in set(out["dr4_source_id"]) and out.set_index("dr4_source_id").loc[900, "source_id"] == 77
+    # DR3 source 88 has no DR4 star: it stays, from DR3
+    assert list(out.loc[out["dr4_source_id"] < 0, "source_id"]) == [88]
+    assert set(bulk.GAIA_COLUMNS + bulk.EXTRA_COLUMNS) <= set(out.columns)

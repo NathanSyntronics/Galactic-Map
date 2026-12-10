@@ -118,13 +118,17 @@ def tap_sync(
     timeout: float = 600,
     retries: int = 16,
     mirrors: tuple[str, ...] = (),
+    no_retry: tuple[int, ...] = (400,),
 ) -> pd.DataFrame:
     """Run a synchronous ADQL query against a TAP service and return a DataFrame (CSV transport).
 
     A failed query is tried again after 3, 6, 12, ... s, at most 5 min apart (about 50 min of
     pauses in all): an overloaded archive (the ESA Gaia archive refused most queries with 503 for
     stretches of half an hour in November 2026) gets time to recover before the build gives up. With `mirrors` the attempts take turns
-    between the service and its mirrors (SIMBAD at the CfA when the CDS is down)."""
+    between the service and its mirrors (SIMBAD at the CfA when the CDS is down). An answer with a
+    status in `no_retry` is raised at once: a query the service cannot parse (400) fails the same
+    way every time, and a caller may handle others itself (the Gaia archive stops anonymous queries
+    after 60 s with 408: gaia._fetch_range asks for smaller pieces instead)."""
     data = {"REQUEST": "doQuery", "LANG": "ADQL", "FORMAT": fmt, "QUERY": query}
     if maxrec is not None:
         data["MAXREC"] = str(maxrec)
@@ -139,7 +143,8 @@ def tap_sync(
                 raise SourceError(f"TAP error: {text[:500]}")
             return pd.read_csv(io.StringIO(text), dtype=str, keep_default_na=False)
         except (requests.RequestException, RuntimeError) as err:
-            if attempt == retries:
+            status = getattr(getattr(err, "response", None), "status_code", None)
+            if attempt == retries or status in no_retry:
                 raise
             log.warning("TAP query to %s failed (%s), retrying in %.0f s", service, err, delay)
             time.sleep(delay)
