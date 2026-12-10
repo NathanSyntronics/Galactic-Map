@@ -106,8 +106,10 @@ describe('corridor widths', () => {
   });
 
   it('add the network margin of 4.5 ranges', () => {
-    expect(networkWidth(18, 9)).toBe(58.5);
-    expect(networkWidth(128, 9)).toBe(168.5);
+    expect(networkWidth(18, { range: 9 })).toBe(58.5);
+    expect(networkWidth(128, { range: 9 })).toBe(168.5);
+    expect(networkWidth(18, { range: 9, connect: false })).toBe(54);
+    expect(networkWidth(18, { range: 9, connectArea: 5 })).toBe(76.5);
   });
 });
 

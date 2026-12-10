@@ -4,7 +4,7 @@
  * computation; the app supplies the network of a corridor through a callback.
  */
 import { segmentDistance2, type Vec3 } from './capsule';
-import { jumpMargin } from './places';
+import { jumpMargin, type MarginParams } from './places';
 
 /** 'jumps': fewest jumps, then shortest distance; 'distance': shortest distance, then fewest jumps. */
 export type RouteMode = 'jumps' | 'distance';
@@ -49,8 +49,8 @@ export function corridorWidths(range: number, max = MAX_CORRIDOR): number[] {
 }
 
 /** Width of the corridor whose stars the network is computed from (same margin as the view network). */
-export function networkWidth(width: number, range: number): number {
-  return width + jumpMargin(range);
+export function networkWidth(width: number, net: MarginParams): number {
+  return width + jumpMargin(net);
 }
 
 // ------------------------------------------------------------------ path search
@@ -369,6 +369,9 @@ export interface RouteRequest {
   to: Vec3;
   /** Jump range of the network. */
   range: number;
+  /** Its connect step (for the margin of its corridors; unset: on, with the default search area). */
+  connect?: boolean;
+  connectArea?: number;
   mode: RouteMode;
   /** How a jump's length counts (default: linear). */
   cost?: JumpCost;
@@ -410,7 +413,7 @@ export async function planRoute<G extends CorridorGraph>(
   for (const width of corridorWidths(req.range, req.maxWidth ?? MAX_CORRIDOR)) {
     if (req.signal?.aborted) return { status: 'cancelled', tried };
     tried.push(width);
-    const answer = await networkFor({ width, networkWidth: networkWidth(width, req.range) });
+    const answer = await networkFor({ width, networkWidth: networkWidth(width, req) });
     if (req.signal?.aborted) return { status: 'cancelled', tried };
     if ('refused' in answer) return { status: 'refused', width, reason: answer.refused, route: last, tried };
     if (answer.start < 0) return { status: 'missing', end: 'start', tried };

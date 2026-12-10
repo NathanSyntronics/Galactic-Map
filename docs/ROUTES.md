@@ -2,8 +2,8 @@
 
 A route connects two stars through the jump network (see `JUMP_NETWORK.md`): a sequence of jumps,
 each one a link of the network with the current settings. Routes can be long, e.g. from the Sun
-to Betelgeuse (about 500 ly; with the default settings some 115 jumps and 770 ly, see
-*Measurements*), far beyond the region in which the network is drawn around the view centre.
+to Betelgeuse (about 500 ly), far beyond the region in which the network is drawn around the view
+centre.
 
 This document is the specification the implementation follows.
 
@@ -59,7 +59,7 @@ around the straight line from start to destination:
 * **Search corridor:** the places within distance `w` of the segment start–destination take
   part in the path search. `w` starts at `2 · jumpRange`.
 * **Network corridor:** the network itself is computed from the shown stars within
-  `w + 4.5 · jumpRange` of the segment, the same margin the view network uses (the link rule is
+  `w + M` of the segment, with the margin `M` the view network uses (the link rule is
   local, docs/JUMP_NETWORK.md). Links between places of the search corridor are then exactly those
   of the whole sky, the same as in the network drawn around the view centre.
 * **Widening:** if there is no path inside the search corridor, `w` is doubled and the search
@@ -77,12 +77,12 @@ around the straight line from start to destination:
   more per computation; only a tile that fails during the computation stops it.
 * **Limits:** the corridor computation is refused (with a message) if it would hold more places or
   candidate pairs than the network limits allow; a Sun–Betelgeuse route must stay well within them.
-  A corridor whose nodes hold more than 64 MB is refused before loading (Sun–Betelgeuse at
-  `w = 128`: 25 MB).
-* Changing a network setting (range, capacities, hub preference, connection), a display filter
-  (brown dwarfs, white dwarfs, distance uncertainty) or the hiding of stars by a data layer
-  computes the route again, 400 ms after the last change (sliders change continuously). A start or
-  destination that is hidden by the settings is not part of the network: the route box says so.
+  A corridor whose nodes hold more than 64 MB is refused before loading.
+* Changing a network setting (range, capacities, hub preference, connection and its search area), a
+  display filter (brown dwarfs, white dwarfs, distance uncertainty) or the hiding of stars by a data
+  layer computes the route again, 400 ms after the last change (sliders change continuously). A
+  start or destination that is hidden by the settings is not part of the network: the route box says
+  so.
 
 ## Display
 
@@ -177,73 +177,3 @@ The pure core (no three.js, no DOM; tests in `tests/js/route.test.ts` and `tests
   the loader's wanted list after the view's, the network is neither drawn nor computed (and its
   region not loaded) while only the route is shown, and the legend shows the route and that the
   network is hidden.
-
-## Measurements
-
-`npm run bench:route` (`tools/bench-route.mjs`), Node 22 in the 4-core container, default
-network settings (9 ly, links 2 / 6 / 12, prefer big stars 1, connect on). Times in ms, varying
-by about ±30 % between runs. Measured when the route planning was written (October 2026), with
-the link rule and margin of that time (three jump ranges: the network width is `w + 27` ly); since
-1.33 the margin is 4.5 ranges (`w + 40.5` ly), so the corridor networks hold more places.
-
-**Synthetic corridor**, 500 ly, uniform 0.003 places per ly³ (about the density within 200 ly of
-the Sun), luminosities of a rough solar-neighbourhood mix:
-
-| w | network width | places | pairs | network | search places | fewest jumps | shortest distance |
-|---|---|---|---|---|---|---|---|
-| 18 | 45 | 10,861 | 46,462 | 38–57 | 1,629 | no path | no path |
-| 36 | 63 | 22,099 | 96,150 | 19–25 | 6,810 | 110 jumps, 721 ly | 114 jumps, 701 ly |
-| 72 | 99 | 58,682 | 259,255 | 45–50 | 29,250 | 108 jumps, 719 ly | 114 jumps, 701 ly |
-| 128 | 155 | 160,011 | 713,414 | 155–190 | 103,851 | over the place limit | |
-
-The path search takes 2–6 ms at w ≤ 36, 15–30 ms at 72 and 80–110 ms over 100,000 places.
-
-**Real data, Sun → Betelgeuse** (497.9 ly), corridor nodes from `nodesInCapsule`, stars styled
-with the default settings, network by `computeNetwork` with `to`:
-
-| w | network width | nodes | data | stars | places | pairs | network | fewest jumps | shortest distance |
-|---|---|---|---|---|---|---|---|---|---|
-| 18 | 45 | 57 | 11.6 MB | 151,475 | 6,958 | 19,296 | 77 | no path (98 ly short) | no path |
-| 36 | 63 | 79 | 14.5 MB | 199,685 | 14,488 | 46,533 | 35–60 | 114 jumps, 772 ly | 116 jumps, 766 ly |
-| 72 | 99 | 113 | 19.2 MB | 285,202 | 38,031 | 119,468 | 52–56 | 110 jumps, 767 ly | 112 jumps, 747 ly |
-| 128 | 155 | 147 | 25.0 MB | 395,251 | 102,551 | 309,063 | 180–285 | 110 jumps, 767 ly | 112 jumps, 747 ly |
-
-Whole runs of `planRoute` from the Sun (data already decoded): Vega (25 ly) 7 jumps, 53 ly, at
-w = 18; Arcturus (37 ly) 7 jumps, 48 ly, at 18; Pollux (34 ly) 10 jumps, 69 ly, at 36;
-Betelgeuse at 36, network 35 ms and search 3 ms in total over both widths.
-
-Findings:
-* The search is cheap; computing the corridor network costs more (its links are computed in a
-  background thread since 1.32, so the map goes on meanwhile), and loading the corridor's nodes
-  (12–15 MB for Betelgeuse) costs most.
-* The network is sparse (about 3.9 links per place, mean link 5.9 ly), so routes are long: about
-  1.5 times the straight distance, with about 4.4 ly of progress per jump.
-* Inside the first corridor (`w = 18`) the links often do not connect a long route: Sun →
-  Betelgeuse needs 36 in the real data and in the synthetic cloud (another random cloud found
-  one at 18). The first try is not wasted for loading, since its nodes are part of the next
-  corridor.
-* The loop stops at the first width with a path, as specified; a wider corridor can give a
-  slightly better route (Betelgeuse: 110 instead of 114 jumps at w = 72).
-* At `w = 128` the real Betelgeuse corridor stays within the limits (102,551 places), but a
-  corridor with a uniform 0.003 places per ly³ would be refused (160,011 places): where the data
-  is dense, the widest try is refused rather than computed.
-
-**In the browser** (dev server on localhost, headless Chromium with software rendering in the
-same container, default settings, view at the Sun already loaded; whole runs from the click to
-the result):
-
-| route | result | widths | nodes | data | places | load | network | search | total |
-|---|---|---|---|---|---|---|---|---|---|
-| Sun → Betelgeuse | 114 jumps, 772 ly | 18, 36 | 79 | 14.5 MB | 14,488 | 160–310 ms | 130–160 ms | 15–30 ms | 0.37–0.50 s |
-| the same, shortest distance (data kept) | 116 jumps, 766 ly | 18, 36 | 79 | | | 0 | 80–140 ms | 10 ms | 0.13–0.2 s |
-| Sun → Vega | 7 jumps, 53.3 ly | 18 | 40 | 11.4 MB | 1,043 | 1 ms | 55–70 ms | 3–6 ms | 0.11–0.13 s |
-| Sun → Vega, range 2 | unreachable (closest: the Sun, 25 ly short) | 4 … 128 | 80 | 15.8 MB | 23,276 | 440 ms | 100 ms | 20 ms | 0.56 s |
-| Sun → Betelgeuse, range 7 | unreachable (closest: the Sun) | 14 … 128 | 141 | 23.7 MB | 93,668 | 550 ms | 400 ms | 16 ms | 1.0 s |
-
-* With the data kept, mode changes, swaps and filter changes take 50–150 ms.
-* After a reload the restored Sun–Betelgeuse route is there after about 3 s: the corridor's
-  tiles load after the view's. From a zoomed-out view (the whole route, radius ≈ 300 ly) it takes
-  about 8 s (measured with the production build), because the view's ~600,000 stars come first.
-* On a simulated phone (390 × 844, pixel ratio 2) the Sun–Betelgeuse route took 1.7–2.2 s.
-* At range 7 the Sun's group has only four places (the Sun, Alpha Centauri, Barnard's Star and
-  one more), none of them closer to Betelgeuse than the Sun; checked independently in Node.

@@ -169,7 +169,11 @@ function parseStarKey(key: string): { path: string; i: number } {
 /** Settings that change which stars are shown (and so the jump network). */
 const VISIBILITY_KEYS: (keyof Settings)[] = ['showBrownDwarfs', 'showWhiteDwarfs', 'maxDistErr', 'namedAlways', 'colorBy', 'sizeBy', 'missingStyle'];
 /** Settings that change the jump network (the radius only when the network no longer serves, see networkServes). */
-const JUMP_KEYS: (keyof Settings)[] = ['jumps', 'jumpRange', 'jumpFaint', 'jumpSun', 'jumpBright', 'jumpBy', 'jumpHub', 'jumpConnect'];
+const JUMP_KEYS: (keyof Settings)[] = ['jumps', 'jumpRange', 'jumpFaint', 'jumpSun', 'jumpBright', 'jumpBy', 'jumpHub', 'jumpConnect', 'jumpConnectArea'];
+/** The jump network's link settings (its links and the margin they depend on). */
+function linkSettings(s: Settings): { range: number; hub: number; kSun: number; connect: boolean; connectArea: number } {
+  return { range: s.jumpRange, hub: s.jumpHub, kSun: s.jumpSun, connect: s.jumpConnect, connectArea: s.jumpConnectArea };
+}
 /** Settings that change the route (besides hiding stars without a value of the data layers). */
 const ROUTE_KEYS: (keyof Settings)[] = [
   'jumpRange',
@@ -179,6 +183,7 @@ const ROUTE_KEYS: (keyof Settings)[] = [
   'jumpBy',
   'jumpHub',
   'jumpConnect',
+  'jumpConnectArea',
   'showBrownDwarfs',
   'showWhiteDwarfs',
   'maxDistErr',
@@ -633,10 +638,7 @@ export class App {
         options: () => {
           const s = this.store.get();
           return {
-            range: s.jumpRange,
-            hub: s.jumpHub,
-            kSun: s.jumpSun,
-            connect: s.jumpConnect,
+            ...linkSettings(s),
             capacity: this.capacityRule(s),
             cost: { exp: s.jumpCostExp, k: s.jumpCostK },
           };
@@ -1129,7 +1131,7 @@ export class App {
       this.rebuildFactions();
     } else if (s.factions && has('jumpCostExp', 'jumpCostK')) {
       this.resimulateFactions();
-    } else if (s.factions && has('jumpRange', 'jumpFaint', 'jumpSun', 'jumpBright', 'jumpBy', 'jumpHub', 'jumpConnect', ...VISIBILITY_KEYS)) {
+    } else if (s.factions && has('jumpRange', 'jumpFaint', 'jumpSun', 'jumpBright', 'jumpBy', 'jumpHub', 'jumpConnect', 'jumpConnectArea', ...VISIBILITY_KEYS)) {
       window.clearTimeout(this.factionTimer);
       this.factionTimer = window.setTimeout(() => this.rebuildFactions(), FACTION_DELAY_MS);
     }
@@ -1245,7 +1247,7 @@ export class App {
     if (blocked && blocked.centre.distanceTo(this.nav.target) > s.radius) this.jumpBlocked = null;
     // the jump network also needs the stars just outside the visible sphere (faded out by the
     // shader), but only when all of them fit the budget: it never takes stars from the sphere
-    const margin = s.jumps && !this.routeOnly && !this.jumpBlocked ? jumpMargin(s.jumpRange) : 0;
+    const margin = s.jumps && !this.routeOnly && !this.jumpBlocked ? jumpMargin(linkSettings(s)) : 0;
     // far from the epoch the stars in view may come from farther away: the nodes they started in
     const drift = this.lodDrift = DRIFT_SPEED * Math.abs(Number.isFinite(this.motionDt) ? this.motionDt : 0);
     const { nodes: selected, wide } = hidden
@@ -2510,17 +2512,14 @@ export class App {
     const t0 = performance.now();
     const gen = ++this.jumpGen;
     const centre = this.nav.target;
-    const region = s.radius + jumpMargin(s.jumpRange);
+    const region = s.radius + jumpMargin(linkSettings(s));
     const opt: NetworkOptions = {
       centre: { x: centre.x, y: centre.y, z: centre.z },
       radius: region,
       capacity: this.capacityRule(s),
       nodeKey: (path) => this.nodeKey(path),
       maxPlaces: MAX_PLACES,
-      range: s.jumpRange,
-      hub: s.jumpHub,
-      kSun: s.jumpSun,
-      connect: s.jumpConnect,
+      ...linkSettings(s),
       maxCandidates: MAX_PAIRS,
     };
     if (!this.jumpRegion) {
@@ -3155,7 +3154,7 @@ export class App {
     }
     run.home = { path: home.path, index: home.index };
     run.centre.copy(home.pos);
-    run.region = new FactionRegion(this.store.get().jumpRange, run.def, (path) => this.nodeKey(path));
+    run.region = new FactionRegion(linkSettings(this.store.get()), run.def, (path) => this.nodeKey(path));
     run.ball = run.region.firstBall(run.centre);
     await this.loadFactionBall(run, token);
   }
@@ -3322,7 +3321,7 @@ export class App {
     }
     if (performance.now() - slice > FACTION_FRAME_MS && !(await pause())) return;
     const patch = region.addPlaces(ball, step.value, rule);
-    const links = await computeJumpLinksAsync(patch.input, { range: s.jumpRange, hub: s.jumpHub, kSun: s.jumpSun, connect: s.jumpConnect, maxCandidates: FACTION_MAX_PAIRS });
+    const links = await computeJumpLinksAsync(patch.input, { ...linkSettings(s), maxCandidates: FACTION_MAX_PAIRS });
     if (token !== this.factionToken) return;
     run.building = false;
     run.ball = null;
@@ -4151,7 +4150,7 @@ export class App {
       if (moved > 0.05 * s.radius) this.jumpDirty = true;
       // a slow computation waits until the view rests, so that moving stays smooth, or until the
       // drawn links (the region minus one range) no longer cover the visible sphere
-      const slack = Math.min(0.3 * s.radius, jumpMargin(s.jumpRange) - s.jumpRange);
+      const slack = Math.min(0.3 * s.radius, jumpMargin(linkSettings(s)) - s.jumpRange);
       // while the radius changes (a zoom) and the drawn links still cover the sphere, any
       // computation waits until it rests: zooming in never needs one, zooming out only beyond them
       const covered = !!net && moved + s.radius <= net.region - s.jumpRange;

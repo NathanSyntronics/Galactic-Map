@@ -2,6 +2,18 @@
 
 Every round of changes that goes live raises the version by 0.01 (README, *Versions*).
 
+## 1.34 (2026-12-10)
+
+* New slider in the jump network's settings, *Look for detours within* (shown while *Connect
+  everything in range* is on): how far around two stars in range the network looks for a detour
+  before it links them, from 1 to 6 jump ranges in steps of half a range, 3 by default. The farther
+  it looks, the fewer such links; beyond 2.5 jump ranges the map also takes in more stars around the
+  view, and a faction's region grows in larger balls. Changing it computes the network, routes and
+  factions again.
+* The documentation describes how things work, without measured figures (faction histories, link
+  counts, timings), which depend on the settings; they are kept for development in
+  `tools/MEASUREMENTS.md`.
+
 ## 1.33 (2026-12-10)
 
 * *Connect everything in range* looks for a detour within three jump ranges of a pair (before 1.5)

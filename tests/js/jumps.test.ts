@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   CONNECT_AREA,
   LINK_RADIUS,
+  closePairs,
+  linkRadius,
   LinkKind,
   capacityFromLogL,
   capacityFromPosition,
@@ -150,10 +152,10 @@ function reference(p: JumpPlaces, prm: JumpParams): string[] {
         if (x !== j && dy !== undefined && before(i, x, dx, i, j, d) && before(j, x, dy, i, j, d)) rng = false;
       }
       if (!rng) continue;
-      // a path within CONNECT_AREA ranges of the midpoint through first-round links and pairs before this one
+      // a path within the search area (ranges) of the midpoint through first-round links and pairs before this one
       const [a, b, c] = pos(p, i), [e, f, g] = pos(p, j);
       const mid = [(a + e) / 2, (b + f) / 2, (c + g) / 2];
-      const r2 = (CONNECT_AREA * prm.range) ** 2;
+      const r2 = ((prm.connectArea ?? CONNECT_AREA) * prm.range) ** 2;
       const inside = (x: number) => {
         const [u, v, z] = pos(p, x);
         return (u - mid[0]) ** 2 + (v - mid[1]) ** 2 + (z - mid[2]) ** 2 <= r2;
@@ -306,7 +308,7 @@ describe('jump links', () => {
   it('gives exactly the links of a plain implementation of the specification', () => {
     for (const seed of [21, 22, 23]) {
       const p = cloud(seed, 400);
-      for (const params of [PARAMS, { ...PARAMS, hub: 0 }, { ...PARAMS, hub: 2, kSun: 5 }, { ...PARAMS, range: 4.5, connect: false }]) {
+      for (const params of [PARAMS, { ...PARAMS, hub: 0 }, { ...PARAMS, hub: 2, kSun: 5 }, { ...PARAMS, range: 4.5, connect: false }, { ...PARAMS, connectArea: 1 }, { ...PARAMS, connectArea: 5.5 }]) {
         expect(linkSet(computeJumpLinks(p, params))).toEqual(reference(p, params));
       }
     }
@@ -379,7 +381,7 @@ describe('jump links', () => {
     }
   });
 
-  it('gives every place at least LINK_RADIUS ranges inside a part of space the links of the whole', () => {
+  it('gives every place at least its link radius inside a part of space the links of the whole', () => {
     // (what the map, routes and faction regions rely on: the links never depend on what was computed)
     const r = rng(17);
     const xyz: number[][] = [];
@@ -389,22 +391,56 @@ describe('jump links', () => {
       caps.push(capacityFromLogL(-6 + 9 * r(), 2, 5, 9));
     }
     const all = places(xyz, caps);
-    for (const params of [{ ...PARAMS, range: 4 }, { ...PARAMS, range: 4, connect: false }, { ...PARAMS, range: 3, hub: 2 }]) {
+    for (const params of [
+      { ...PARAMS, range: 4 },
+      { ...PARAMS, range: 4, connect: false },
+      { ...PARAMS, range: 3, hub: 2 },
+      { ...PARAMS, range: 4, connectArea: 1.5 },
+      { ...PARAMS, range: 3, connectArea: 5 },
+    ]) {
       const whole = linksByPlace(computeJumpLinks(all, params), all.count);
       for (const c of [[35, 35, 35], [22, 40, 31], [45, 28, 50]]) {
-        const radius = 24;
+        const radius = Math.max(24, linkRadius(params) * params.range + 8);
         const idx = xyz.map((p, i) => [i, Math.hypot(p[0] - c[0], p[1] - c[1], p[2] - c[2])]).filter(([, d]) => d <= radius);
         const part = places(idx.map(([i]) => xyz[i]), idx.map(([i]) => caps[i]));
         const own = linksByPlace(computeJumpLinks(part, params), part.count, (k) => idx[k][0]);
         let deep = 0;
         idx.forEach(([i, d], k) => {
-          if (radius - d < LINK_RADIUS * params.range) return;
+          if (radius - d < linkRadius(params) * params.range) return;
           deep++;
           expect(own[k]).toBe(whole[i]);
         });
         expect(deep).toBeGreaterThan(5);
       }
     }
+  });
+
+  it('adds fewer connection links the wider it looks for a detour, and still connects what the range connects', () => {
+    const p = cloud(5, 900);
+    const components = (pairs: [number, number][]) => {
+      const parent = Array.from({ length: p.count }, (_, i) => i);
+      const find = (x: number): number => (parent[x] === x ? x : (parent[x] = find(parent[x])));
+      for (const [a, b] of pairs) parent[find(a)] = find(b);
+      return new Set(parent.map((_, i) => find(i))).size;
+    };
+    const close = closePairs(p.positions, p.count, PARAMS.range);
+    const want = components(Array.from({ length: close.count }, (_, i) => [close.a[i], close.b[i]]));
+    let last: string[] | null = null;
+    for (const connectArea of [1, 2, 3, 4.5, 6]) {
+      const l = computeJumpLinks(p, { ...PARAMS, connectArea });
+      const connect = linkSet(l).filter((x) => x.endsWith(`:${LinkKind.CONNECT}`));
+      // a wider area finds every detour a narrower one does: its connection links are some of those
+      if (last) {
+        expect(connect.every((x) => last!.includes(x))).toBe(true);
+        expect(connect.length).toBeLessThanOrEqual(last.length);
+      }
+      expect(components(linkList(l).map(([a, b]) => [a, b] as [number, number]))).toBe(want);
+      last = connect;
+    }
+    expect(linkRadius({ connect: true })).toBe(LINK_RADIUS);
+    expect(LINK_RADIUS).toBe(4.5);
+    expect([1, 2, 2.5, 3, 6].map((connectArea) => linkRadius({ connect: true, connectArea }))).toEqual([4, 4, 4, 4.5, 7.5]);
+    expect(linkRadius({ connect: false, connectArea: 6 })).toBe(4);
   });
 
   it('breaks ties between coincident places by their keys', () => {

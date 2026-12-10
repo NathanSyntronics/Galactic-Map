@@ -64,6 +64,8 @@ export interface Settings {
   jumpHub: number;
   /** Add the shortest links that join otherwise separate groups. */
   jumpConnect: boolean;
+  /** Where jumpConnect looks for a detour first: within this many jump ranges of a pair (steps of 0.5). */
+  jumpConnectArea: number;
   jumpColor: JumpColor;
   jumpOpacity: number;
   /** Route costs (network/route JumpCost): exponential k^(d − 1) instead of polynomial d^k. */
@@ -113,6 +115,7 @@ export const DEFAULT_SETTINGS: Settings = {
   jumpBy: '',
   jumpHub: 1,
   jumpConnect: true,
+  jumpConnectArea: 3,
   jumpColor: 'length',
   jumpOpacity: 0.5,
   jumpCostExp: false,
@@ -172,6 +175,7 @@ const RANGES: Partial<Record<keyof Settings, [number, number]>> = {
   jumpSun: [0, 20],
   jumpBright: [0, 20],
   jumpHub: [0, 2],
+  jumpConnectArea: [1, 6],
   jumpOpacity: [0.05, 1],
   jumpCostK: [0.5, 5],
 };

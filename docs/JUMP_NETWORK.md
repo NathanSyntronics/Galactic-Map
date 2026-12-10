@@ -45,8 +45,9 @@ This document is the specification the implementation follows.
 ## Which links
 
 Candidates are all pairs of places at most `jumpRange` apart (default 9 ly). The rule is **local**:
-every link of a place depends only on the places within `LINK_RADIUS` = 4.5 jump ranges of it (40.5
-ly by default), never on the part of space that was computed or on the order in which it was. The
+every link of a place depends only on the places within a few jump ranges of it (`linkRadius`: 4.5
+with the default settings, see below), never on the part of space that was computed or on the order
+in which it was. The
 map, routes and the factions' regions compute the network for different parts of space; wherever
 these overlap deeply enough they show the same links, those of the whole sky. (Before 1.31 the
 capacity links were chosen greedily over the whole computed region, so a link could depend on stars
@@ -61,51 +62,48 @@ of them deep inside.)
    likes best as its capacity; a pair that both choose becomes a link. Then each place with capacity
    left chooses again, as many as it has left, among the candidates that have capacity left and are
    not linked to it yet; again a pair that both choose becomes a link. No place gets more than its
-   capacity, and big places are popular when `h > 0`, so they become hubs. Around the Sun (a
-   faction region of 73,520 places) the capacity links fill 79 % of all capacity (the greedy
-   selection before 1.31 filled 83 %), and 97 % of the links are those the greedy selection chose.
+   capacity, and big places are popular when `h > 0`, so they become hubs.
 3. **Connected** (`jumpConnect`, default on). Pairs are ordered by length, then by their places in
    the stable order. A pair is a *relative-neighbourhood pair* if no place has a pair before it to
    each of its places; such pairs are short (every place's nearest neighbour is one). Every
    relative-neighbourhood pair that is no link yet is added unless its places are connected near
-   it: by a path within 3 jump ranges of its midpoint (`CONNECT_AREA`) through first-round capacity
-   links and candidate pairs before it, searched from both places at once. The network then
+   it: by a path within `A` jump ranges of its midpoint (*look for detours within*,
+   `jumpConnectArea`, default 3) through first-round capacity links and candidate pairs before it,
+   searched from both places at once. The network then
    connects every place that the jump range connects at all (by induction over the pairs in their
    order: a pair that is no relative-neighbourhood pair has two pairs before it that join its
-   places), and every place with a candidate has a link. It adds more links than the fewest that
-   would do, as it cannot see whether two places are connected far away; each one is short. Around
-   the Sun (131,234 links) it adds 2,323 where 1,077 would do; with a search area of 1.5 ranges
-   (before 1.33) 5,133, with 2 ranges 3,677, with 2.5 ranges 2,841.
+   places), and every place with a candidate has a link. It adds more links than the fewest that would do, as it cannot see whether two places are
+   connected far away; each one is short. The wider the search area, the fewer of them (a wider
+   area finds every detour a narrower one finds), but the farther the links reach (below).
    **Nobody alone** (without connecting): a place without a first-round capacity link gets a link to
    its nearest candidate (by distance, then the stable order), even if that partner is full.
 
 Links carry their kind (capacity, nobody alone, connection) so that tests and the display can tell
 them apart.
 
-Why 4.5 ranges: a place's preferences depend on its candidates (one range); a first-round link on
-both places' preferences (two); a place's capacity left after the first round on its first-round
-links (two); a second-round choice on the capacity left of its candidates (three); a second-round
-link on both places' choices (four). The relative-neighbourhood test looks within the pair (one);
-the path search stays within 3 ranges of the midpoint (3.5 from either place) and uses the
-first-round links between the places there, which depend on the places within one range of them:
-4.5. Nobody alone: a place's first-round links (two), seen from its nearest candidate three. So
-`LINK_RADIUS = max(4, CONNECT_AREA + 1.5)`: a search area of 2.5 ranges or less keeps four.
-tests/js/jumps.test.ts checks it against a plain implementation of these rules and that every place
-at least `LINK_RADIUS` ranges inside a part of space has the links of the whole; around the Sun (a
-faction region of 73,520 places, parts of it computed alone) no place differs that lies more than
-three ranges inside.
+How far the links reach (`linkRadius`, in jump ranges): a place's preferences depend on its
+candidates (one range); a first-round link on both places' preferences (two); a place's capacity
+left after the first round on its first-round links (two); a second-round choice on the capacity
+left of its candidates (three); a second-round link on both places' choices (four). The
+relative-neighbourhood test looks within the pair (one); the path search stays within `A` ranges of
+the midpoint (`A + 0.5` from either place) and uses the first-round links between the places there,
+which depend on the places within one range of them: `A + 1.5`. Nobody alone: a place's
+first-round links (two), seen from its nearest candidate three. So the links reach
+`max(4, A + 1.5)` ranges: 4.5 with the default search area of 3, four with a search area of 2.5 or
+less or without connecting. tests/js/jumps.test.ts checks the rule against a plain implementation
+of these steps, and that every place at least that far inside a part of space has the links of the
+whole.
 
 ## Computation region
 
 * The network is computed from the loaded, shown stars within `R + M` of the view centre, where `R`
-  is the visible radius and `M = 4.5 · jumpRange` the margin (`LINK_RADIUS`, see above): every place
-  in the visible sphere then has exactly the links of the whole sky, whatever the view centre.
-  (With the greedy selection before 1.31 the margin was three ranges, and two centres 0.3 `R` apart
-  could differ in a link now and then, e.g. 1 of 2,063 at 50 ly.)
+  is the visible radius and `M` the margin, as far as the links reach (`jumpMargin`: `linkRadius`
+  jump ranges, see above): every place in the visible sphere then has exactly the links of the
+  whole sky, whatever the view centre.
 * Drawn are all links of the region. Their opacity fades towards the edge of the visible sphere
   like the stars (smoothstep from `0.85 R` to `R`, per fragment, around the current view centre),
   so a link to a star outside the sphere ends at its edge and links outside it are not seen. The
-  view can therefore move by up to `M − jumpRange` (3.5 ranges) between computations without
+  view can therefore move by up to `M − jumpRange` between computations without
   links missing at the leading edge of the sphere.
 * While the network is on, the level-of-detail selection uses the radius `R + M` instead of `R`
   (same point budget), so that the stars just outside the visible sphere are loaded too; they stay
@@ -113,21 +111,13 @@ three ranges inside.
   it is complete (every node that touches the region fits the budget, `selectWithMargin`);
   otherwise the selection is exactly the one for `R` alone, so the network never costs stars inside
   the visible sphere. (A complete wider selection holds every node that touches the sphere, which is
-  what `R` alone selects then too.) Checked with the real tiles (camera at 2.2 `R`, 800 px, `R`
-  from 20 to 1,000 ly, low and medium detail, two centres): the stars inside `R` are the same with
-  the network on and off; always using `R + M` had cost up to 45 % of them.
+  what `R` alone selects then too.)
 * If the region holds more than 150,000 places or 1.5 million candidate pairs, the network is not
   computed and the settings show a hint to reduce the radius. The stars are grouped into places on
   the main thread (that needs their data), the links are computed in a worker
   (`computeNetworkAsync`, `src/network/links-async.ts`; without workers on the main thread); the
   map shows the last network meanwhile, and a result that a newer computation (or switching the
-  network off) has overtaken is dropped. Measured in a browser (4-core container, software
-  rendering, default settings, 1.33), in all and on the main thread: 20 ly (2,100 places)
-  12–88 ms, 4–26 ms; 100 ly (23,500) 63–88 ms, 19–38 ms; 150 ly (58,000) 0.14–0.19 s, 44–64 ms;
-  200 ly (115,000) 0.24–0.6 s (once 1.2 s), 86–142 ms. 1.32 measured alongside (a margin of four
-  ranges) took 7–116 ms, 48–308 ms, 0.11–0.14 s and 0.21–0.39 s: the wider margin costs some
-  5–20 % (medians), the links per place take as long. With the default detail level the limit is
-  reached at about 220 ly.
+  network off) has overtaken is dropped.
   After such a result the level-of-detail selection goes back to `R` alone (the region's extra
   stars are of no use) until the network is switched on again, the jump range or the shown stars
   change, the radius drops below 90 % of the one that failed (not on every step of a zoom: each try
@@ -136,8 +126,7 @@ three ranges inside.
 * If the point budget cuts the level-of-detail selection inside the region (not every node that
   touches the region is selected), the network is not computed either, because its links would
   change with the camera position; the settings ask to reduce the radius or raise the detail
-  level. With the default detail level this happens beyond about 250 ly (the place limit comes
-  first), with the phone default (low) beyond about 150 ly.
+  level.
 * Recomputed (throttled, at most every 250 ms and spaced by 4× the last computation's time on the
   main thread, never while one is still in the worker) when the view centre has moved by more than
   5 % of `R`, when nodes are loaded or evicted, when a setting that affects the network changes,
@@ -153,14 +142,8 @@ three ranges inside.
   view to rest). After the zoom, too, a radius change (or a level of detail that only drops nodes)
   computes nothing while the network is complete and its region holds the one the view needs
   (`offset + R + M ≤ R₀ + M`) without being more than 1.5 times as large (`networkServes` in
-  `src/network/places.ts`); so zooming in tick by tick from 160 ly to 98 ly computes nothing (it
-  used to compute after each tick: 40–200 ms), and the next tick computes the smaller region once. Measured in a browser (software rendering): a 6 s wheel zoom out and back in
-  around 40 ly ran no computation instead of 17 of about 25 ms; a 3 s zoom out from 20 to 59 ly ran
-  two; zooming from 150 ly out past the limit (235 ly) and back to 150 ly ran none during the zoom
-  and one after it. A 2.9 s wheel zoom from 20 to 300 ly (with the drawing switched off, so that
-  frames come at a real rate) ran two computations (at 40 and 61 ly, 40–55 ms), the zoom back in
-  none; the app's own work per frame was 3 ms (median) and 24 ms (95th percentile) out, 1.3 and
-  10 ms back in.
+  `src/network/places.ts`); so zooming in computes nothing until the region is 1.5 times the
+  needed one, and then the smaller region once.
 
 ## Display
 
@@ -199,8 +182,9 @@ three ranges inside.
 | `jumpBy` | `''` (luminosity) | select: luminosity or a numeric attribute |
 | `jumpHub` | `1` | slider 0–2 "prefer big stars" |
 | `jumpConnect` | `true` | checkbox "connect everything in range" |
+| `jumpConnectArea` | `3` | slider 1–6 jump ranges in steps of 0.5, "look for detours within" (shown while connecting) |
 | `jumpColor` | `'length'` | select |
-| `jumpOpacity` | `0.6` | slider |
+| `jumpOpacity` | `0.5` | slider |
 
 Settings are stored as differences from the defaults (see `src/settings.ts`), English and German
 texts in `src/i18n.ts`.

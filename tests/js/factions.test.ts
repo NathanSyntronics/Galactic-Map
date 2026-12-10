@@ -351,7 +351,7 @@ describe('faction world', () => {
       { x: 30, logL: -1.5 },
     ]);
     src.data.spec.set([42, 51, 63, 35, 64]);
-    const region = new FactionRegion(9, { targets: ['F', 'G', 'K'], singleOnly: true }, nodeKey);
+    const region = new FactionRegion({ range: 9 }, { targets: ['F', 'G', 'K'], singleOnly: true }, nodeKey);
     const ball = region.firstBall({ x: 15, y: 0, z: 0 });
     addBall(region, ball, [src], { ...PARAMS, range: 9 });
     const settles = () => [0, 1, 2, 3, 4].map((i) => region.target[region.placeOfStar('r', i)]);
@@ -457,7 +457,7 @@ describe('factions in steps', () => {
 describe('faction regions', () => {
   it('links its first ball like the jump network around its home', () => {
     const nodes = field([60, 60, 20], 1);
-    const region = new FactionRegion(PARAMS.range, def, nodeKey, 20);
+    const region = new FactionRegion(PARAMS, def, nodeKey, 20);
     const ball = region.firstBall({ x: 30, y: 30, z: 10 });
     const batch = buildPlaces(nodes, { centre: ball, radius: ball.r, include: region.include(ball), capacity: luminosity, nodeKey });
     const patch = region.addPlaces(ball, batch, luminosity);
@@ -473,14 +473,18 @@ describe('faction regions', () => {
     expect(region.count).toBeGreaterThan(1000);
     expect(keyLinks(region.links, region.keys)).toEqual(keyLinks(net.links, net.places.keys));
     // the places within the margin of its edge are outer
-    const M = jumpMargin(PARAMS.range);
+    const M = jumpMargin(PARAMS);
     for (let p = 0; p < region.count; p++) {
       const d = Math.hypot(region.positions[3 * p] - ball.x, region.positions[3 * p + 1] - ball.y, region.positions[3 * p + 2] - ball.z);
       expect(region.outer[p]).toBe(ball.r - d < M ? 1 : 0);
     }
-    expect(ballRadius(9)).toBe(131);
-    expect(ballRadius(4)).toBe(100);
-    expect(ballRadius(40)).toBe(410);
+    expect(ballRadius({ range: 9 })).toBe(131);
+    expect(ballRadius({ range: 4 })).toBe(100);
+    expect(ballRadius({ range: 40 })).toBe(410);
+    // without connecting, or with a search area of 2.5 ranges or less, the links reach four ranges
+    expect(ballRadius({ range: 9, connect: false })).toBe(122);
+    expect(ballRadius({ range: 9, connectArea: 2.5 })).toBe(122);
+    expect(ballRadius({ range: 9, connectArea: 5 })).toBe(167);
   });
 
   it('grows ball by ball: the links of inner places stay, the network connects what the range connects', () => {
@@ -488,7 +492,7 @@ describe('faction regions', () => {
     // (jumps short enough to leave some stars apart)
     const params = { ...PARAMS, range: 1.9 };
     const make = () => {
-      const region = new FactionRegion(params.range, def, nodeKey, 21);
+      const region = new FactionRegion(params, def, nodeKey, 21);
       let ball = region.firstBall({ x: 20, y: 35, z: 6 });
       const seen: string[][] = [];
       for (let k = 0; k < 8; k++) {
@@ -514,7 +518,7 @@ describe('faction regions', () => {
     expect(make().seen).toEqual(seen);
 
     // check each step again with the links of inner places noted
-    const check = new FactionRegion(params.range, def, nodeKey, 21);
+    const check = new FactionRegion(params, def, nodeKey, 21);
     const stay = new Map<number, string>();
     const linksOf = (r: FactionRegion) => {
       const own: string[][] = Array.from({ length: r.count }, () => []);
@@ -536,7 +540,7 @@ describe('faction regions', () => {
     expect(keyLinks(check.links, check.keys)).toEqual(seen[seen.length - 1]);
     // and after every ball, the network is exactly the one computed for the region's places at once
     // (the links do not depend on the order in which the balls came)
-    const atOnce = new FactionRegion(params.range, def, nodeKey, 21);
+    const atOnce = new FactionRegion(params, def, nodeKey, 21);
     for (const ball of region.balls) {
       addBall(atOnce, ball, nodes, params);
       const n = atOnce.count;
@@ -581,7 +585,7 @@ describe('faction regions', () => {
       { x: 22, logL: 0.5, system: 3 },
       { x: 24, logL: -1 },
     ]);
-    const region = new FactionRegion(PARAMS.range, { targets: ['G'], singleOnly: false }, nodeKey, 21);
+    const region = new FactionRegion(PARAMS, { targets: ['G'], singleOnly: false }, nodeKey, 21);
     addBall(region, region.firstBall({ x: 0, y: 0, z: 0 }), [src]);
     const p = region.placeOfStar('r', 1);
     expect(p).toBeGreaterThanOrEqual(0);
@@ -608,7 +612,7 @@ describe('faction regions', () => {
     // every star settles (no classes in the fixture): mark them all
     for (const n of nodes) n.data.spec.fill(42);
     const regions = centres.map((c, i) => {
-      const r = new FactionRegion(params.range, factionDef(i), nodeKey, 16);
+      const r = new FactionRegion(params, factionDef(i), nodeKey, 16);
       addBall(r, r.firstBall(c), nodes, params);
       return r;
     });
@@ -656,13 +660,13 @@ describe('faction regions', () => {
     // reads 40.5)
     const stars: Star[] = [];
     for (let x = 0; x <= 270; x += 4.5) stars.push({ x, logL: 0 });
-    stars.push({ x: ballRadius(9) - jumpMargin(9), y: Math.fround(0.01), logL: 0 });
+    stars.push({ x: ballRadius({ range: 9 }) - jumpMargin({ range: 9 }), y: Math.fround(0.01), logL: 0 });
     const src = source('r', stars);
     // only the stars beyond 100 ly are settled, so the search goes out along the row
     src.data.spec.set(stars.map((s) => (s.x > 100 ? 42 : 255)));
     const params = { ...PARAMS, range: 9 };
     const factionDef: FactionDef = { ...def, targets: ['G'], incomeStep: 1 };
-    const region = new FactionRegion(params.range, factionDef, nodeKey);
+    const region = new FactionRegion(params, factionDef, nodeKey);
     addBall(region, region.firstBall({ x: 0, y: 0, z: 0 }), [src], params);
     const odd = region.placeOfStar('r', stars.length - 1);
     expect(region.outer[odd]).toBe(1);
@@ -703,7 +707,7 @@ describe('faction regions', () => {
     ];
     const homes = [0, 32];
     const regions = defs.map((d, i) => {
-      const r = new FactionRegion(PARAMS.range, d, nodeKey, 21);
+      const r = new FactionRegion(PARAMS, d, nodeKey, 21);
       addBall(r, r.firstBall({ x: homes[i], y: 0, z: 0 }), [src]);
       return r;
     });
@@ -744,7 +748,7 @@ describe('faction regions', () => {
     const src = source('r', stars);
     src.data.spec.set([...stars.slice(0, -2).map(() => 51), 63, 42]);
     const [dim, bright] = [stars.length - 2, stars.length - 1];
-    const region = new FactionRegion(PARAMS.range, { targets: ['G'], singleOnly: false }, nodeKey, 21);
+    const region = new FactionRegion(PARAMS, { targets: ['G'], singleOnly: false }, nodeKey, 21);
     const balls: Ball[] = [region.firstBall({ x: 0, y: 0, z: 0 }), { x: 30, y: 0, z: 0, r: 20 }];
     addBall(region, balls[0], [src]);
     const p = region.placeOfStar('r', dim);
@@ -772,7 +776,7 @@ describe('faction regions', () => {
     // beyond its edge, 0.08 ly from A and 0.13 from B
     const { src, at } = row(50, [{ x: 20.97, logL: -1 }, { x: 20.92, logL: 0.5 }, { x: 21.05, logL: 0 }]);
     const [a, b, c] = at;
-    const region = new FactionRegion(PARAMS.range, { targets: ['G'], singleOnly: false }, nodeKey, 21);
+    const region = new FactionRegion(PARAMS, { targets: ['G'], singleOnly: false }, nodeKey, 21);
     const balls: Ball[] = [region.firstBall({ x: 0, y: 0, z: 0 }), { x: 30, y: 0, z: 0, r: 20 }];
     addBall(region, balls[0], [src]);
     const p = region.placeOfStar('r', b);
@@ -793,7 +797,7 @@ describe('faction regions', () => {
     const { src, at } = row(50, [{ x: 20.9, logL: 0, system: 5 }, { x: 20.95, logL: 0.5 }, { x: 22, logL: -1, system: 5 }]);
     const [s1, g, s2] = at;
     src.data.spec[g] = 42;
-    const region = new FactionRegion(PARAMS.range, { targets: ['G'], singleOnly: false }, nodeKey, 21);
+    const region = new FactionRegion(PARAMS, { targets: ['G'], singleOnly: false }, nodeKey, 21);
     const balls: Ball[] = [region.firstBall({ x: 0, y: 0, z: 0 }), { x: 30, y: 0, z: 0, r: 20 }];
     addBall(region, balls[0], [src]);
     const p = region.placeOfStar('r', g);
@@ -819,7 +823,7 @@ describe('faction regions', () => {
     const [dim, bright] = at;
     for (const [star, value] of [[bright, 0.9], [dim, 0.2]]) {
       const rule: CapacityRule = { by: 'position', position: (_, i) => (i === star ? value : undefined), faint: 3, bright: 12 };
-      const region = new FactionRegion(PARAMS.range, def, nodeKey, 21);
+      const region = new FactionRegion(PARAMS, def, nodeKey, 21);
       const balls: Ball[] = [region.firstBall({ x: 0, y: 0, z: 0 }), { x: 30, y: 0, z: 0, r: 20 }];
       for (const ball of balls) addBall(region, ball, [src], PARAMS, rule);
       const p = region.placeOfStar('r', dim);
@@ -845,7 +849,7 @@ describe('faction regions', () => {
     ];
     const homes = [0, 42];
     const regions = defs.map((d, i) => {
-      const r = new FactionRegion(PARAMS.range, d, nodeKey, 21);
+      const r = new FactionRegion(PARAMS, d, nodeKey, 21);
       addBall(r, r.firstBall({ x: homes[i], y: 0, z: 0 }), [src]);
       return r;
     });
@@ -883,9 +887,9 @@ describe('faction regions', () => {
       { ...def, id: 'a', targets: ['G'], singleOnly: false, incomeStep: 1, maxColonies: 5 },
       { ...def, id: 'b', targets: ['K'], singleOnly: false, incomeStep: 1, startYear: 2100 },
     ];
-    const a = new FactionRegion(PARAMS.range, defs[0], nodeKey, 21);
+    const a = new FactionRegion(PARAMS, defs[0], nodeKey, 21);
     addBall(a, a.firstBall({ x: 0, y: 0, z: 0 }), [row]);
-    const b = new FactionRegion(PARAMS.range, defs[1], nodeKey, 21);
+    const b = new FactionRegion(PARAMS, defs[1], nodeKey, 21);
     addBall(b, b.firstBall({ x: 26.2, y: 0, z: 0 }), [row, extra]);
     b.finish();
     const homeA = a.placeOfStar('r', 5);
@@ -925,7 +929,7 @@ describe('faction regions', () => {
     src.data.spec[g] = 42;
     src.data.spec[g + 1] = 63;
     const fdef: FactionDef = { ...def, targets: ['G'], singleOnly: true, incomeStep: 1 };
-    const region = new FactionRegion(PARAMS.range, fdef, nodeKey, 21);
+    const region = new FactionRegion(PARAMS, fdef, nodeKey, 21);
     addBall(region, region.firstBall({ x: 0, y: 0, z: 0 }), [src]);
     const p = region.placeOfStar('r', g);
     expect(region.target[p]).toBe(1);
@@ -956,7 +960,7 @@ describe('faction regions', () => {
         d.vel = Float32Array.from({ length: 3 * d.count }, () => (r() - 0.5) * 2e-3);
         moveTo(d, dt);
       }
-      const region = new FactionRegion(PARAMS.range, def, nodeKey, 20);
+      const region = new FactionRegion(PARAMS, def, nodeKey, 20);
       addBall(region, region.firstBall({ x: 30, y: 30, z: 10 }), nodes);
       addBall(region, { x: 45, y: 30, z: 10, r: 20 }, nodes);
       return region;

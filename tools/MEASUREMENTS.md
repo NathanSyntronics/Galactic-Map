@@ -1,0 +1,172 @@
+# Measurements
+
+Figures from benchmark and simulation runs, kept to trace what changes to the algorithms do. This is
+not documentation: the figures depend on the settings, the data and the machine. Unless stated
+otherwise they were taken in the 4-core development container, in headless Chromium with software
+rendering or in Node 22, with the default settings.
+
+## Jump network
+
+### Link rule, on a faction region around the Sun (2110, 73,520 places)
+
+* 1.31 (two rounds of mutual choice): the capacity links fill 79 % of all capacity (the greedy
+  selection before 1.31: 83 %); 97 % of the links are those the greedy selection chose. The greedy
+  rule added about 560 links beyond the capacity links (356 *nobody alone*, 201 connect).
+* The connect step by its search area (1.33; 128,911 capacity links each time; at least 1,077
+  links would connect what the range connects):
+
+  | search area (ranges) | links | connect links | link radius (ranges) |
+  |---|---|---|---|
+  | 1.5 (1.31, 1.32) | 134,044 | 5,133 | 4 |
+  | 2 | 132,588 | 3,677 | 4 |
+  | 2.5 | 131,752 | 2,841 | 4 |
+  | 3 (default since 1.33) | 131,234 | 2,323 | 4.5 |
+  | 5 | | 1,822 | 6.5 |
+
+  The links took 90 ms (Node, warm) at 1.5 ranges with the path search from one side and at
+  3 ranges with the search from both places (1.33), 151 ms at 3 ranges from one side: 27.0 places
+  visited per pair against 10.3.
+* Locality (1.33, 3 ranges): parts of the region computed alone (spheres of 90–100 ly, the first
+  3–15 balls) against the whole region: a few places differ up to three ranges inside the part's
+  edge, none deeper (the bound is 4.5).
+* A region grown ball by ball against its places computed at once: 1.31: 16 balls, 101,847 places,
+  all 186,283 links the same; 1.33: 15 balls, 113,507 places, all 202,306 links the same. Before
+  1.31 (17 balls, 73,520 places) 26 of 134,544 links differed, some up to 78 ly deep.
+* Before 1.31 (greedy rule, margin three ranges) two view centres 0.3 `R` apart could differ in a
+  link now and then, e.g. 1 of 2,063 at 50 ly.
+
+### The map's network
+
+* 1.33, in all and on the main thread: 20 ly (2,100 places) 12–88 ms, 4–26 ms; 100 ly (23,500)
+  63–88 ms, 19–38 ms; 150 ly (58,000) 0.14–0.19 s, 44–64 ms; 200 ly (115,000) 0.24–0.6 s (once
+  1.2 s), 86–142 ms. 1.32 measured alongside (margin four ranges): 7–116 ms, 48–308 ms,
+  0.11–0.14 s, 0.21–0.39 s. Medians 1.32 → 1.33: 100 ly 71 → 75 ms, 150 ly 135 → 151 ms, 200 ly
+  284 → 332 ms. The place limit (150,000) is reached at about 220 ly (215 ly: 136,985 places;
+  1.32: about 225 ly). At 50 ly: 2,457 links with 1.32, 2,375 with 1.33.
+* 1.32 (links in a worker): 20 ly (1,700 places) 6–37 ms, main thread 2–13 ms; 100 ly (21,000)
+  34–62 ms, 12–36 ms; 150 ly (54,000) about 0.1 s, 30–37 ms; 200 ly (108,000) 0.19–0.5 s,
+  60–75 ms.
+* The point budget cuts the selection inside the region beyond about 250 ly with the default detail
+  level (the place limit comes first), beyond about 150 ly with the phone default (low).
+* The level of detail with the margin, checked with the real tiles (camera at 2.2 `R`, 800 px, `R`
+  from 20 to 1,000 ly, low and medium detail, two centres): the stars inside `R` are the same with
+  the network on and off; always using `R + M` had cost up to 45 % of them.
+* Zooming (`networkServes`): zooming in tick by tick from 160 ly to 98 ly computes nothing (it used
+  to compute after each tick: 40–200 ms), and the next tick computes the smaller region once. A 6 s
+  wheel zoom out and back in around 40 ly ran no computation instead of 17 of about 25 ms; a 3 s
+  zoom out from 20 to 59 ly ran two; zooming from 150 ly out past the limit (235 ly) and back to
+  150 ly ran none during the zoom and one after it. A 2.9 s wheel zoom from 20 to 300 ly (with the
+  drawing switched off, so that frames come at a real rate) ran two computations (at 40 and 61 ly,
+  40–55 ms), the zoom back in none; the app's own work per frame was 3 ms (median) and 24 ms (95th
+  percentile) out, 1.3 and 10 ms back in.
+
+## Factions
+
+### The Solar Empire alone (default parameters, 50,000 colonies at most)
+
+| version, jump costs | first steps | 2100 | 2200 | region beyond 500 ly | region full | end |
+|---|---|---|---|---|---|---|
+| 1.33, linear (default) | station Lalande 21185 (2039), colony Groombridge 1618 (2044), station Sirius (2048), colonies Epsilon Eridani (2051), Tau Ceti (2052) | 351 colonies, 211 stations | (done) | 2129, 5,800 colonies | 2146, 22,000 colonies | 2161: 50,000 colonies (its most), 102,295 stations |
+| 1.33, exponential, k = 2 | stations Alpha Centauri (2040), Luhman 16 (2044), Sirius (2076), Ross 614 (2080), GJ 3379 (2082), Ross 47 (2083), WISE J0521+1025 (2084), colony Pi³ Orionis (2089), … | 4 colonies, 11 stations | 96 colonies, 183 stations | 2337, 9,200 colonies | 2367, 20,600 colonies | 2416: 49,048 colonies |
+| 1.31, linear | as 1.33 | 320 colonies, 200 stations | (done) | 2138, 11,100 colonies | 2149, 25,100 colonies | 2162: 50,000 colonies, 97,987 stations |
+| 1.31, exponential, k = 2 | stations Barnard's Star (2051), Ross 154 (2059), colony Lacaille 8760 (2079), stations Gliese 887 (2082), EZ Aquarii (2083), … | 5 colonies, 12 stations | 136 colonies, 254 stations | 2316, 7,200 colonies | 2355, 21,400 colonies | 2402: 49,470 colonies |
+
+* With exponential costs 1.33 changed the first steps: the 7.4 ly link from Ross 154 to Lacaille
+  8760 is gone (the two are joined by a detour within three jump ranges).
+* Its region, 1.33: full (900,000 places) in 2146 with 22,000 colonies, reaching 634 ly from the
+  Sun in 253 balls; 50,000 colonies in 2161, 1,869 of them farther than 500 ly from the Sun, the
+  farthest at 618 ly. 1.31: full in 2149 with 25,100 colonies, 625 ly, 315 balls; 50,000 colonies
+  in 2162, 2,109 beyond 500 ly, the farthest at 619 ly.
+* Balls, 1.33: about 0.2 s a ball on average, at most about 0.5 s; the 253 balls took 51 s in all
+  (1.31: 0.16 s, at most 0.4 s, 315 balls in 51 s), a little more once the region is large.
+* Memory: with one full region the page takes about 0.5 GB in all (as 1.26's 500 ly region). Two
+  factions around the Sun and Arcturus, 1.33: regions full in 2143 and 2142, they stop around 2155
+  with 57,000 colonies together, the page then taking about 0.9 GB (1.31: 2144 and 2146, 2156,
+  57,000; 1.26: 52,000 within 500 ly, 0.9 GB).
+* Simulation speed (1.22): two factions with 150 ly regions are simulated from 2027 until both
+  regions are settled in about 0.1 s in all (two 250 ly regions, 35,000 systems: 0.4 s); version
+  1.20 took minutes for that, as every closed place made the other faction search its whole
+  network again from each of its systems.
+
+## Routes
+
+Measured when the route planning was written (October 2026), with the link rule and margin of that
+time (three jump ranges: the network width is `w + 27` ly).
+
+`npm run bench:route` (`tools/bench-route.mjs`), Node 22 in the 4-core container, default
+network settings (9 ly, links 2 / 6 / 12, prefer big stars 1, connect on). Times in ms, varying
+by about ±30 % between runs.
+
+**Synthetic corridor**, 500 ly, uniform 0.003 places per ly³ (about the density within 200 ly of
+the Sun), luminosities of a rough solar-neighbourhood mix:
+
+| w | network width | places | pairs | network | search places | fewest jumps | shortest distance |
+|---|---|---|---|---|---|---|---|
+| 18 | 45 | 10,861 | 46,462 | 38–57 | 1,629 | no path | no path |
+| 36 | 63 | 22,099 | 96,150 | 19–25 | 6,810 | 110 jumps, 721 ly | 114 jumps, 701 ly |
+| 72 | 99 | 58,682 | 259,255 | 45–50 | 29,250 | 108 jumps, 719 ly | 114 jumps, 701 ly |
+| 128 | 155 | 160,011 | 713,414 | 155–190 | 103,851 | over the place limit | |
+
+The path search takes 2–6 ms at w ≤ 36, 15–30 ms at 72 and 80–110 ms over 100,000 places.
+
+**Real data, Sun → Betelgeuse** (497.9 ly), corridor nodes from `nodesInCapsule`, stars styled
+with the default settings, network by `computeNetwork` with `to`:
+
+| w | network width | nodes | data | stars | places | pairs | network | fewest jumps | shortest distance |
+|---|---|---|---|---|---|---|---|---|---|
+| 18 | 45 | 57 | 11.6 MB | 151,475 | 6,958 | 19,296 | 77 | no path (98 ly short) | no path |
+| 36 | 63 | 79 | 14.5 MB | 199,685 | 14,488 | 46,533 | 35–60 | 114 jumps, 772 ly | 116 jumps, 766 ly |
+| 72 | 99 | 113 | 19.2 MB | 285,202 | 38,031 | 119,468 | 52–56 | 110 jumps, 767 ly | 112 jumps, 747 ly |
+| 128 | 155 | 147 | 25.0 MB | 395,251 | 102,551 | 309,063 | 180–285 | 110 jumps, 767 ly | 112 jumps, 747 ly |
+
+Whole runs of `planRoute` from the Sun (data already decoded): Vega (25 ly) 7 jumps, 53 ly, at
+w = 18; Arcturus (37 ly) 7 jumps, 48 ly, at 18; Pollux (34 ly) 10 jumps, 69 ly, at 36;
+Betelgeuse at 36, network 35 ms and search 3 ms in total over both widths.
+
+Findings:
+* The search is cheap; computing the corridor network costs more (its links are computed in a
+  background thread since 1.32, so the map goes on meanwhile), and loading the corridor's nodes
+  (12–15 MB for Betelgeuse) costs most.
+* The network is sparse (about 3.9 links per place, mean link 5.9 ly), so routes are long: about
+  1.5 times the straight distance, with about 4.4 ly of progress per jump.
+* Inside the first corridor (`w = 18`) the links often do not connect a long route: Sun →
+  Betelgeuse needs 36 in the real data and in the synthetic cloud (another random cloud found
+  one at 18). The first try is not wasted for loading, since its nodes are part of the next
+  corridor.
+* The loop stops at the first width with a path, as specified; a wider corridor can give a
+  slightly better route (Betelgeuse: 110 instead of 114 jumps at w = 72).
+* At `w = 128` the real Betelgeuse corridor stays within the limits (102,551 places), but a
+  corridor with a uniform 0.003 places per ly³ would be refused (160,011 places): where the data
+  is dense, the widest try is refused rather than computed.
+
+**In the browser** (dev server on localhost, headless Chromium with software rendering in the
+same container, default settings, view at the Sun already loaded; whole runs from the click to
+the result):
+
+| route | result | widths | nodes | data | places | load | network | search | total |
+|---|---|---|---|---|---|---|---|---|---|
+| Sun → Betelgeuse | 114 jumps, 772 ly | 18, 36 | 79 | 14.5 MB | 14,488 | 160–310 ms | 130–160 ms | 15–30 ms | 0.37–0.50 s |
+| the same, shortest distance (data kept) | 116 jumps, 766 ly | 18, 36 | 79 | | | 0 | 80–140 ms | 10 ms | 0.13–0.2 s |
+| Sun → Vega | 7 jumps, 53.3 ly | 18 | 40 | 11.4 MB | 1,043 | 1 ms | 55–70 ms | 3–6 ms | 0.11–0.13 s |
+| Sun → Vega, range 2 | unreachable (closest: the Sun, 25 ly short) | 4 … 128 | 80 | 15.8 MB | 23,276 | 440 ms | 100 ms | 20 ms | 0.56 s |
+| Sun → Betelgeuse, range 7 | unreachable (closest: the Sun) | 14 … 128 | 141 | 23.7 MB | 93,668 | 550 ms | 400 ms | 16 ms | 1.0 s |
+
+* With the data kept, mode changes, swaps and filter changes take 50–150 ms.
+* After a reload the restored Sun–Betelgeuse route is there after about 3 s: the corridor's
+  tiles load after the view's. From a zoomed-out view (the whole route, radius ≈ 300 ly) it takes
+  about 8 s (measured with the production build), because the view's ~600,000 stars come first.
+* On a simulated phone (390 × 844, pixel ratio 2) the Sun–Betelgeuse route took 1.7–2.2 s.
+* At range 7 the Sun's group has only four places (the Sun, Alpha Centauri, Barnard's Star and
+  one more), none of them closer to Betelgeuse than the Sun; checked independently in Node.
+
+Whole runs in the app (README, until 1.34): Sun → Vega: 7 jumps, 53 ly (25 ly in a straight line).
+Sun → Betelgeuse: 114 jumps, 772 ly (498 ly straight), found in a corridor of 36 ly from 14.5 MB of
+star data (shortest distance: 116 jumps, 766 ly). From a local server that takes about half a
+second; over the internet, loading the data takes most of the time. A Sun–Betelgeuse corridor at
+`w = 128` holds 25 MB.
+
+## Attributes
+
+* 200,000 values are saved in IndexedDB in about 40 ms and loaded in about 50 ms.
+* A dataset of 176,000 rows and 9.3 MB (1.7 MB compressed) is read and applied in about 0.3 s on a
+  desktop computer and takes about 17 MB of memory.

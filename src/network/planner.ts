@@ -41,6 +41,8 @@ export interface RouteNetworkOptions {
   hub: number;
   kSun: number;
   connect: boolean;
+  /** Search area of the connect step in jump ranges (jumpConnectArea). */
+  connectArea?: number;
   capacity: CapacityRule;
   /** How a jump's length counts when routes are compared (default: linear). */
   cost?: JumpCost;
@@ -430,7 +432,7 @@ export class RoutePlanner<N extends CorridorNode> {
     let searchStart = 0;
 
     // (the cost function decides: exponential k = 1 is the fewest jumps, see JumpCost)
-    const plan = await planRoute<CorridorNet>({ from: from.pos, to: to.pos, range: opt.range, mode: 'distance', cost: opt.cost ?? { exp: false, k: 1 }, signal }, async (c) => {
+    const plan = await planRoute<CorridorNet>({ from: from.pos, to: to.pos, range: opt.range, connect: opt.connect, connectArea: opt.connectArea, mode: 'distance', cost: opt.cost ?? { exp: false, k: 1 }, signal }, async (c) => {
       if (searchStart) stats.searchMs += now() - searchStart;
       await this.host.expand?.(from.pos, to.pos, c.networkWidth);
       if (signal.aborted) return { refused: 'cancelled' };
@@ -459,6 +461,7 @@ export class RoutePlanner<N extends CorridorNode> {
         hub: opt.hub,
         kSun: opt.kSun,
         connect: opt.connect,
+        connectArea: opt.connectArea,
         maxCandidates: MAX_PAIRS,
       });
       stats.networkMs += now() - tn;

@@ -54,6 +54,11 @@ export interface JumpParams {
   kSun: number;
   /** Step 3: connect everything the range connects. */
   connect: boolean;
+  /**
+   * Step 3 looks for a detour within this many jump ranges of a pair's midpoint (jumpConnectArea,
+   * default CONNECT_AREA); the larger, the fewer links it adds and the farther the links reach.
+   */
+  connectArea?: number;
   /** Give up (overflow) when there are more candidate pairs than this. */
   maxCandidates?: number;
 }
@@ -262,12 +267,19 @@ export function closePairs(pos: ArrayLike<number>, n: number, distance: number):
 /** Rounds of mutual choice of the capacity links (each adds two jump ranges to LINK_RADIUS). */
 const CHOICE_ROUNDS = 2;
 /**
- * The connect step looks for a path between a pair's places within this many jump ranges of its
- * midpoint, and adds the pair where there is none. The larger, the fewer links it adds beside a
- * detour that exists anyway (a real region of 73,520 places: 5,133 at 1.5 ranges, 3,677 at 2,
- * 2,323 at 3; at least 1,077 are needed), and beyond 2.5 the larger LINK_RADIUS.
+ * Default search area of the connect step (jumpConnectArea): it looks for a path between a
+ * pair's places within this many jump ranges of its midpoint, and adds the pair where there is
+ * none. The larger, the fewer links it adds beside a detour that exists anyway, and beyond 2.5
+ * the larger the link radius.
  */
 export const CONNECT_AREA = 3;
+
+/** The connect step's search area of these parameters (CONNECT_AREA unless a positive one is set). */
+function connectAreaOf(p: { connectArea?: number }): number {
+  const a = p.connectArea;
+  return a !== undefined && Number.isFinite(a) && a > 0 ? a : CONNECT_AREA;
+}
+
 /**
  * The rule is local: every link of a place depends only on the places within this many jump
  * ranges of it, so a network computed for a part of space has the links of the whole sky for the
@@ -275,12 +287,17 @@ export const CONNECT_AREA = 3;
  * preferences depend on its candidates (1 range); a first-round link on both places' preferences
  * (2); a place's capacity left after it on its links (2); a second-round choice on the capacity
  * left of the candidates (3), a second-round link on both places' choices (4). The connect step:
- * the RNG test looks within the pair (1); the path search stays within CONNECT_AREA of the
- * midpoint (CONNECT_AREA + 0.5 from either place) and uses the first-round links between places
- * there, which depend on the places within one range of them: CONNECT_AREA + 1.5. Nobody alone
- * (without connect): a place's first-round links (2), from its nearest candidate's side 3.
+ * the RNG test looks within the pair (1); the path search stays within the search area A of the
+ * midpoint (A + 0.5 from either place) and uses the first-round links between places there, which
+ * depend on the places within one range of them: A + 1.5. Nobody alone (without connect): a
+ * place's first-round links (2), from its nearest candidate's side 3. `connect` unset counts as on.
  */
-export const LINK_RADIUS = Math.max(2 * CHOICE_ROUNDS, CONNECT_AREA + 1.5);
+export function linkRadius(p: { connect?: boolean; connectArea?: number }): number {
+  return Math.max(2 * CHOICE_ROUNDS, p.connect === false ? 3 : connectAreaOf(p) + 1.5);
+}
+
+/** The link radius of the default settings (connect on, CONNECT_AREA). */
+export const LINK_RADIUS = linkRadius({ connect: true });
 
 /**
  * Links of the jump network (docs/JUMP_NETWORK.md, "Which links"). The time grows with the
@@ -416,12 +433,12 @@ export function computeJumpLinks(places: JumpPlaces, params: JumpParams): JumpLi
   if (params.connect) {
     // 2. connect: every relative-neighbourhood pair (no place with two pairs before it, one to
     // each of its places, in the order of pairs) that is no link yet is added unless its places
-    // are connected near it: by a path within CONNECT_AREA ranges of its midpoint through
+    // are connected near it: by a path within the search area (ranges) of its midpoint through
     // first-round capacity links and candidate pairs before it. By induction over the pairs in
     // their order every candidate pair's places end up connected (a pair that is no RNG pair has
     // two pairs before it that join its places), so the network connects what the range connects;
     // a place without links gets its nearest neighbour.
-    const r2 = (CONNECT_AREA * params.range) ** 2;
+    const r2 = (connectAreaOf(params) * params.range) ** 2;
     // (marks of the path search: 2j on u's side, 2j + 1 on v's)
     const stamp = new Int32Array(n).fill(-1);
     const qa = new Int32Array(n), qb = new Int32Array(n);

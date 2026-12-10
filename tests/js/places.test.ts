@@ -298,7 +298,7 @@ describe('network of places', () => {
 
 describe('keeping a network while zooming', () => {
   const net = (region: number, overflow: JumpNetwork['overflow'] = null, x = 0) =>
-    ({ centre: { x, y: 0, z: 0 }, region, range: 9, overflow }) as unknown as JumpNetwork;
+    ({ centre: { x, y: 0, z: 0 }, region, range: 9, margin: 40.5, overflow }) as unknown as JumpNetwork;
   const o = { x: 0, y: 0, z: 0 };
 
   it('serves a smaller radius until its region is 1.5 times the needed one', () => {

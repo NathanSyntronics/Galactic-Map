@@ -48,8 +48,8 @@ push, see *Deployment*).
   catalogue data such as the number of known exoplanets or the spectral class.
 * **A jump network.** Stars up to a jump range apart (9 ly by default) are linked; bright stars
   get more links than faint ones. Every rule is adjustable.
-* **Route planning** through the jump network, also between distant stars: from the Sun to
-  Betelgeuse it takes 114 jumps. A route can be flown, star by star.
+* **Route planning** through the jump network, also between distant stars, such as from the Sun
+  to Betelgeuse. A route can be flown, star by star.
 * **Planets and moons.** Zoom into a star down to 19,000 km: all confirmed planets with a known
   host distance (6,428 around 4,818 stars; hosts that no star catalogue has, such as the Kepler and
   TESS stars, come from the NASA Exoplanet Archive) and the eight of the Solar System, on their measured
@@ -247,17 +247,15 @@ with `;` and decimal commas, so that spreadsheet programs open it directly. Try
 Every star has a primary designation (shown under its name on the info card) that is unique in
 the dataset; attribute values are stored under it, so they survive rebuilds of the star data.
 
-The attributes are stored in the browser, in IndexedDB, with the values packed in typed arrays
-(200,000 values are saved in about 40 ms and loaded in about 50 ms); data of earlier versions in
-localStorage is moved over on the first visit, and where IndexedDB is unavailable localStorage is
-used as before. A site can ship a dataset of its own as `public/user/attributes.csv`: visitors see
-it until they change something, and *Back to the site's dataset* returns to it. Visitors with
-data of their own do not download it (the app only checks that it exists). With an `[exact]` key
-column it is applied right away, in steps so that the map stays smooth; otherwise applying it
-first loads the name index (`search.json`, 16.5 MB, and `systems.json`). Large files are fine: the
-CSV reader and the value index are built for hundreds of thousands of rows (a dataset of 176,000
-rows and 9.3 MB, 1.7 MB compressed, is read and applied in about 0.3 s on a desktop computer and
-takes about 17 MB of memory).
+The attributes are stored in the browser, in IndexedDB, with the values packed in typed arrays; data
+of earlier versions in localStorage is moved over on the first visit, and where IndexedDB is
+unavailable localStorage is used as before. A site can ship a dataset of its own as
+`public/user/attributes.csv`: visitors see it until they change something, and *Back to the site's
+dataset* returns to it. Visitors with data of their own do not download it (the app only checks that
+it exists). With an `[exact]` key column it is applied right away, in steps so that the map stays
+smooth; otherwise applying it first loads the name index (`search.json`, 16.5 MB, and
+`systems.json`). Large files are fine: the CSV reader and the value index are built for hundreds of
+thousands of rows.
 
 This repository ships no such dataset at the moment (the example factions of earlier versions
 were removed in 1.18).
@@ -298,24 +296,22 @@ specified in [`docs/JUMP_NETWORK.md`](docs/JUMP_NETWORK.md):
      capacity (in the second round among those with capacity left); a pair that both pick becomes
      a link. With `h > 0` big stars are popular and become hubs.
   3. *Connect everything in range* then adds short links between neighbours that are not yet
-     connected near each other (within three jump ranges of the pair), so that every star the
-     range can connect is connected (without it, a place without a first-round link gets one to
-     its nearest neighbour).
+     connected near each other (*look for detours within*: three jump ranges around the pair by
+     default, adjustable), so that every star the range can connect is connected (without it, a
+     place without a first-round link gets one to its nearest neighbour).
 
-  The rule is local: a star's links depend only on the stars within 4.5 jump ranges of it, never
+  The rule is local: a star's links depend only on the stars within a few jump ranges of it, never
   on the part of space computed or the order in which the data arrived, so the map, routes and
   factions all have the same links (docs/JUMP_NETWORK.md).
-* **Region.** The network is computed from the stars within the visible radius plus a margin of
-  4.5 jump ranges around the view centre, so every link inside the visible sphere is that of the
-  whole sky, wherever the view is. The stars of the margin are loaded only when all of them fit the detail
-  level's point budget, so the network never thins out the stars in the visible sphere. More
-  than 150,000 places or 1.5 million candidate pairs are not computed, and neither is a region
-  whose stars do not all fit the detail level (the settings then ask for a smaller radius); with
-  the default detail level this allows radii up to about 220 ly. The links are computed in a
-  background thread (the map shows the last network meanwhile): the default view (20 ly) takes
-  about 10–90 ms, 100 ly about 75 ms, 200 ly about 0.25–0.6 s, of which the main thread needs
-  about a third (grouping the stars, drawing); a slow computation waits until the view rests. Zooming in computes nothing while the computed region still holds the one the view
-  needs, until it is 1.5 times as large; zooming out computes once the zoom pauses.
+* **Region.** The network is computed from the stars within the visible radius plus a margin as wide
+  as the links reach around the view centre, so every link inside the visible sphere is that of the
+  whole sky, wherever the view is. The stars of the margin are loaded only when all of them fit the
+  detail level's point budget, so the network never thins out the stars in the visible sphere. More
+  than 150,000 places or 1.5 million candidate pairs are not computed, and neither is a region whose
+  stars do not all fit the detail level (the settings then ask for a smaller radius). The links are
+  computed in a background thread (the map shows the last network meanwhile); a slow computation
+  waits until the view rests. Zooming in computes nothing while the computed region still holds the
+  one the view needs, until it is 1.5 times as large; zooming out computes once the zoom pauses.
 * **Display.** Lines coloured by their length (or in the stars' colours, or one teal) end at the
   edge of the visible sphere, fading out like the stars, and get fainter when many stars are in
   view. The selected star's links are highlighted (the others dimmed while it is inside the
@@ -345,17 +341,14 @@ specified in [`docs/ROUTES.md`](docs/ROUTES.md):
   so the same stars and settings always give the same route, and swapping start and destination
   gives it reversed.
 * **Long routes.** The network is computed along a corridor around the straight line, from the
-  shown stars within `w + 3 · range` of it, and the path is searched among the places within `w`.
+  shown stars within `w` plus the network's margin of it, and the path is searched among the places within `w`.
   `w` starts at twice the jump range and is doubled while there is no path, up to 128 ly. The
   corridor's star data is loaded in addition to the view's, with a progress bar. If even the
   widest corridor has no path, the box says that the destination cannot be reached with this jump
   range and names the place the route got closest to; the partial route is drawn fainter, with the
   destination marked. Tiles the loader had given up on earlier are asked for once more; tiles that
   fail during the planning are reported with *Try again*.
-* **Results.** Sun → Vega: 7 jumps, 53 ly (25 ly in a straight line). Sun → Betelgeuse: 114 jumps,
-  772 ly (498 ly straight), found in a corridor of 36 ly from 14.5 MB of star data (shortest
-  distance: 116 jumps, 766 ly). From a local server that takes about half a second; over the
-  internet, loading the data takes most of the time.
+
 * **Display.** A thick magenta line with ring markers at the waypoints, drawn whole, beyond the
   visible sphere. Start and destination are always labelled; waypoints in the visible sphere get
   labels by the usual rules, with a small priority. While a route is shown and the visible radius

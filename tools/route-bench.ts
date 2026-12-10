@@ -113,11 +113,11 @@ function syntheticTable(): string[] {
   out.push('');
   out.push('| w | network width | places | pairs | network ms | search places | jumps: jumps, ly, ms | distance: jumps, ly, ms |');
   out.push('|---|---|---|---|---|---|---|---|');
-  const widest = networkWidth(Math.max(...corridorWidths(RANGE)), RANGE);
+  const widest = networkWidth(Math.max(...corridorWidths(RANGE)), { range: RANGE });
   const all = synthetic(1, widest);
   for (const w of corridorWidths(RANGE)) {
-    const c = within(all, from, to, networkWidth(w, RANGE));
-    const row = [`${w}`, `${networkWidth(w, RANGE)}`, `${c.count}`];
+    const c = within(all, from, to, networkWidth(w, { range: RANGE }));
+    const row = [`${w}`, `${networkWidth(w, { range: RANGE })}`, `${c.count}`];
     const net = time(3, () => computeJumpLinks(c, { range: RANGE, hub: S.jumpHub, kSun: S.jumpSun, connect: S.jumpConnect, maxCandidates: MAX_PAIRS }));
     row.push(net.value.overflow ? `> ${MAX_PAIRS}` : `${net.value.candidates}`, f1(net.ms));
     if (c.count > MAX_PLACES || net.value.overflow) row[row.length - 1] += ' (over the limit)';
@@ -136,11 +136,11 @@ function syntheticTable(): string[] {
 
 async function planningBench(out: string[]): Promise<void> {
   const from = { x: 0, y: 0, z: 0 }, to = { x: LENGTH, y: 0, z: 0 };
-  const widest = networkWidth(Math.max(...corridorWidths(RANGE)), RANGE);
+  const widest = networkWidth(Math.max(...corridorWidths(RANGE)), { range: RANGE });
   const cases: { name: string; all: Synthetic; range: number }[] = [
     { name: `uniform, range ${RANGE} ly`, all: synthetic(1, widest), range: RANGE },
     { name: `empty sphere of 25 ly radius in the middle, range ${RANGE} ly`, all: synthetic(2, widest, 25), range: RANGE },
-    { name: 'uniform, range 2 ly (unreachable)', all: synthetic(3, networkWidth(128, 2)), range: 2 },
+    { name: 'uniform, range 2 ly (unreachable)', all: synthetic(3, networkWidth(128, { range: 2 })), range: 2 },
   ];
   out.push('');
   out.push('Whole planning runs (`planRoute`, mode fewest jumps; the corridor places are cut from a pre-made cloud):');
@@ -217,7 +217,7 @@ async function realBench(root: string, out: string[]): Promise<void> {
   out.push('| w | network width | nodes | MB | stars | load + style ms | places | pairs | network ms | jumps: jumps, ly, ms | distance: jumps, ly, ms |');
   out.push('|---|---|---|---|---|---|---|---|---|---|---|');
   for (const w of corridorWidths(RANGE)) {
-    const nw = networkWidth(w, RANGE);
+    const nw = networkWidth(w, { range: RANGE });
     const nodes = nodesInCapsule(octree.root, sun.pos, bet.pos, nw);
     const bytes = nodes.reduce((s, n) => s + n.bytes, 0);
     const stars = nodes.reduce((s, n) => s + n.count, 0);

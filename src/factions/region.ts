@@ -10,7 +10,7 @@ import type { NodeData } from '../data/format';
 import { starCoord, type MovingPoint } from '../data/motion';
 import { NODE_KEY_SHIFT } from '../data/octree';
 import { capacityFromLogL, capacityFromPosition, closePairs, type JumpLinks, type JumpPlaces } from '../network/jumps';
-import { MERGE_DISTANCE, jumpMargin, type CapacityRule, type PlaceSet, type PlaceSource } from '../network/places';
+import { MERGE_DISTANCE, jumpMargin, type CapacityRule, type MarginParams, type PlaceSet, type PlaceSource } from '../network/places';
 import { starLogL } from '../render/starfield';
 import type { FactionDef, FactionGraph } from './sim';
 
@@ -22,8 +22,8 @@ export interface Ball {
 }
 
 /**
- * Smallest radius of the region's balls (ly); the default jump range takes 104 ly, longer jumps
- * larger ones. Smaller balls follow the faction's arms more closely (fewer places for the same
+ * Smallest radius of the region's balls (ly); the default network settings take 131 ly, longer
+ * jumps (or a wider search area of the connect step) larger ones. Smaller balls follow the faction's arms more closely (fewer places for the same
  * reach), but it grows in more steps.
  */
 export const REGION_BALL = 100;
@@ -44,8 +44,8 @@ export const REGION_DT = 0;
  * half its radius beyond the place that asked for it, takes that place well inside (deeper than
  * the margin).
  */
-export function ballRadius(range: number): number {
-  return Math.max(REGION_BALL, 2 * jumpMargin(range) + 50);
+export function ballRadius(net: MarginParams): number {
+  return Math.max(REGION_BALL, 2 * jumpMargin(net) + 50);
 }
 
 /** A ball's new places and the part of the network computed again with them. */
@@ -99,7 +99,7 @@ function classIndex(d: NodeData, i: number): number {
  * Which links change: a place is outer until a ball holds it at least the margin (jumpMargin) deep
  * inside its edge. A new ball computes the links of its new places and of the outer places near it
  * again, with all places within the margin of them (the rule is local: a place's links depend only
- * on the places within LINK_RADIUS ranges), so they come out as for the whole region at once; every
+ * on the places within linkRadius ranges), so they come out as for the whole region at once; every
  * other link stays. An inner place's links are those of the whole sky, so they never change: a place
  * the search expanded was inner, and the costs found through its links stay right.
  *
@@ -152,13 +152,14 @@ export class FactionRegion {
   private want: Set<ClassKey>;
 
   constructor(
-    range: number,
+    /** The network's range and connect step, which its margin depends on. */
+    net: MarginParams,
     def: Pick<FactionDef, 'targets' | 'singleOnly'>,
     private readonly nodeKey: (path: string) => number,
     /** Radius of its balls (smaller ones in tests; at least twice the margin, see ballRadius). */
-    radius = ballRadius(range),
+    radius = ballRadius(net),
   ) {
-    this.margin = jumpMargin(range);
+    this.margin = jumpMargin(net);
     this.radius = Math.max(radius, 2 * this.margin + 1);
     this.def = def;
     this.want = new Set(def.targets);

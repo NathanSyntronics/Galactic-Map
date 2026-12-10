@@ -167,7 +167,7 @@ export class SettingsPanel {
     else {
       this.sync();
       if (changed.some((k) => k === 'colorBy' || k === 'sizeBy' || k === 'jumps')) this.renderLayers();
-      if (changed.some((k) => k === 'jumps' || k === 'jumpBy' || k === 'colorBy' || k === 'sizeBy')) this.renderJumps();
+      if (changed.some((k) => k === 'jumps' || k === 'jumpBy' || k === 'jumpConnect' || k === 'colorBy' || k === 'sizeBy')) this.renderJumps();
     }
   }
 
@@ -592,6 +592,13 @@ export class SettingsPanel {
       box.appendChild(el('p', 'hint', t('jumpHubHint')));
       box.appendChild(this.checkbox('jumpConnect', () => s().jumpConnect, (v) => set({ jumpConnect: v })));
       box.appendChild(el('p', 'hint', t('jumpConnectHint')));
+      if (s().jumpConnect) {
+        const ranges = (v: number) => (v === 1 ? t('jumpRangesOne') : t('jumpRanges', { n: formatNumber(v, Number.isInteger(v) ? 0 : 1) }));
+        box.appendChild(
+          this.slider('jumpConnectArea', 1, 6, 0.5, () => s().jumpConnectArea, (v) => set({ jumpConnectArea: v }), () => ranges(s().jumpConnectArea)),
+        );
+        box.appendChild(el('p', 'hint', t('jumpConnectAreaHint')));
+      }
       // how a jump's length counts in routes: d^k, or k^(d − 1)
       box.appendChild(
         this.slider('jumpCostK', 0.5, 5, 0.1, () => s().jumpCostK, (v) => set({ jumpCostK: v }), () => formatNumber(s().jumpCostK, 1)),

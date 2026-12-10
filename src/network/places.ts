@@ -9,7 +9,7 @@ import { NODE_KEY_SHIFT } from '../data/octree';
 import { starLogL } from '../render/starfield';
 import { scalePosition } from '../render/style';
 import { segmentDistance2 } from './capsule';
-import { LINK_RADIUS, capacityFromLogL, capacityFromPosition, closePairs, computeJumpLinks, linksOfPlace, type JumpLinks, type JumpParams, type JumpPlaces, type PlaceLink } from './jumps';
+import { capacityFromLogL, capacityFromPosition, closePairs, computeJumpLinks, linkRadius, linksOfPlace, type JumpLinks, type JumpParams, type JumpPlaces, type PlaceLink } from './jumps';
 
 /** Stars of one loaded octree node. */
 export interface PlaceSource {
@@ -103,12 +103,19 @@ export const MAX_PAIRS = 1_500_000;
 /** Places closer than this (light years, about 6,300 AU) are one place: binaries without a system id, duplicates. */
 export const MERGE_DISTANCE = 0.1;
 
+/** The settings a network's reach depends on: its range and connect step (unset: on, the default area). */
+export interface MarginParams {
+  range: number;
+  connect?: boolean;
+  connectArea?: number;
+}
+
 /**
  * Margin around the visible sphere whose stars take part: the links of every place inside it are
- * then those of the whole sky (the rule is local, LINK_RADIUS), whatever the view.
+ * then those of the whole sky (the rule is local, linkRadius), whatever the view.
  */
-export function jumpMargin(range: number): number {
-  return LINK_RADIUS * range;
+export function jumpMargin(p: MarginParams): number {
+  return linkRadius(p) * p.range;
 }
 
 /**
@@ -364,6 +371,8 @@ export interface NetworkOptions extends PlaceOptions {
   /** Capacity of the Sun (jumpSun). */
   kSun: number;
   connect: boolean;
+  /** Search area of the connect step in jump ranges (jumpConnectArea; default CONNECT_AREA). */
+  connectArea?: number;
   maxCandidates?: number;
 }
 
@@ -379,6 +388,8 @@ export interface JumpNetwork {
   centre: { x: number; y: number; z: number };
   region: number;
   range: number;
+  /** The margin its links depend on (jumpMargin of its settings). */
+  margin: number;
 }
 
 function noLinks(): JumpLinks {
@@ -396,13 +407,13 @@ export function computeNetwork(sources: PlaceSource[], opt: NetworkOptions): Jum
 export function linkInput(places: PlaceSet, opt: NetworkOptions): [JumpPlaces, JumpParams] {
   return [
     { count: places.count, positions: places.positions, capacities: places.capacities, keys: places.keys },
-    { range: opt.range, hub: opt.hub, kSun: opt.kSun, connect: opt.connect, maxCandidates: opt.maxCandidates },
+    { range: opt.range, hub: opt.hub, kSun: opt.kSun, connect: opt.connect, connectArea: opt.connectArea, maxCandidates: opt.maxCandidates },
   ];
 }
 
 /** The network of grouped places and their links (none when the places overflowed). */
 export function networkFrom(places: PlaceSet, opt: NetworkOptions, links: JumpLinks | null): JumpNetwork {
-  const base = { places, centre: { ...opt.centre }, region: opt.radius, range: opt.range };
+  const base = { places, centre: { ...opt.centre }, region: opt.radius, range: opt.range, margin: jumpMargin(opt) };
   if (places.overflow || !links) return { ...base, links: noLinks(), overflow: 'places' };
   return { ...base, links, overflow: links.overflow ? 'pairs' : null };
 }
@@ -417,7 +428,7 @@ export const REGION_SLACK = 1.5;
  */
 export function networkServes(net: JumpNetwork | null, centre: { x: number; y: number; z: number }, radius: number): boolean {
   if (!net || net.overflow) return false;
-  const need = radius + jumpMargin(net.range);
+  const need = radius + net.margin;
   const moved = Math.hypot(centre.x - net.centre.x, centre.y - net.centre.y, centre.z - net.centre.z);
   return moved + need <= net.region * (1 + 1e-9) && net.region <= REGION_SLACK * need;
 }
