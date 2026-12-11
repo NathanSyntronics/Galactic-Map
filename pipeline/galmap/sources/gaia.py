@@ -439,8 +439,9 @@ def _numeric(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
-def fetch_ids(ids, cache: Path | None = None, refresh: bool = False) -> pd.DataFrame:
-    """gaia_source rows for a list of source_ids (ids that do not exist in DR3 are simply absent).
+def fetch_ids(ids, cache: Path | None = None, refresh: bool = False, workers: int = 1) -> pd.DataFrame:
+    """gaia_source rows for a list of source_ids (ids that do not exist in DR3 are simply absent),
+    `workers` queries at once.
 
     Results are cached together with the list of ids already asked for, so a changed id list only
     costs the queries for the new ids.
@@ -453,16 +454,20 @@ def fetch_ids(ids, cache: Path | None = None, refresh: bool = False) -> pd.DataF
     asked = np.load(asked_file) if asked_file.exists() and have is not None else np.array([], dtype=np.int64)
     todo = np.setdiff1d(ids, asked)
     if len(todo):
-        frames = [] if have is None else [have]
-        for k in range(0, len(todo), IDS_PER_QUERY):
-            chunk = todo[k : k + IDS_PER_QUERY]
+        blocks = [todo[k : k + IDS_PER_QUERY] for k in range(0, len(todo), IDS_PER_QUERY)]
+        got: list[pd.DataFrame | None] = [None] * len(blocks)
+
+        def get(i: int) -> None:
+            chunk = blocks[i]
             q = f"SELECT {COLUMNS} FROM gaiadr3.gaia_source AS g WHERE g.source_id IN ({','.join(str(int(v)) for v in chunk)})"
             df = tap_sync(GAIA_TAP, q, timeout=900, maxrec=MAXREC)
             if len(df) > len(chunk):
                 raise RuntimeError(f"Gaia id query returned {len(df)} rows for {len(chunk)} ids")
-            if len(df):
-                frames.append(_numeric(df))
-            log.info("gaia ids %d/%d: %d rows", min(k + IDS_PER_QUERY, len(todo)), len(todo), len(df))
+            got[i] = _numeric(df) if len(df) else None
+            log.info("gaia ids %d/%d: %d rows", min((i + 1) * IDS_PER_QUERY, len(todo)), len(todo), len(df))
+
+        _run_parts(list(range(len(blocks))), get, workers, None, "Gaia DR3 sources by number", len(blocks))
+        frames = ([] if have is None else [have]) + [f for f in got if f is not None]
         have = pd.concat(frames, ignore_index=True).drop_duplicates("source_id").reset_index(drop=True)
         cache.mkdir(parents=True, exist_ok=True)
         have.to_parquet(out, index=False)
@@ -713,6 +718,39 @@ OVERLAY_COLUMNS = (
 NO_BIAS_SIGMA = 3.0
 
 
+def check_no_bias(dr4: pd.DataFrame, no_bias: np.ndarray, dr3: pd.DataFrame, refresh: bool = False, workers: int = 1) -> pd.DataFrame:
+    """normalise_dr4's rows `dr4` without those of `no_bias` (solutions without a parallax bias: DR4's
+    source-environment pipeline's) whose parallax DR3 does not confirm: their DR3 counterpart's
+    (from `dr3`, else asked for by number, fetch_ids) agrees within NO_BIAS_SIGMA (errors inflated
+    by the RUWE), or they have none. Such solutions of faint sources and close pairs can be far off
+    with tiny formal errors."""
+    idx = np.nonzero(np.asarray(no_bias, bool))[0]
+    if not len(idx):
+        return dr4
+    sid = dr4["source_id"].to_numpy(np.int64)[idx]
+    cols = ["source_id", "parallax", "parallax_error", "ruwe", "parallax_zp"]
+    have = dr3[dr3["source_id"].isin(sid)][cols]
+    ask = np.setdiff1d(sid[sid >= 0], have["source_id"].to_numpy(np.int64))
+    if len(ask):
+        more = fetch_ids(ask, refresh=refresh, workers=workers)
+        more = more[more["source_id"].isin(ask)].copy()
+        more["parallax_zp"] = parallax_zero_point(more)
+        have = pd.concat([have, more[cols]], ignore_index=True)
+    ref = have.drop_duplicates("source_id").set_index("source_id")
+    known = np.isin(sid, ref.index.to_numpy(np.int64))
+    p3, e3 = np.full(len(idx), np.nan), np.full(len(idx), np.nan)
+    r = ref.loc[sid[known]]
+    p3[known] = r["parallax"].to_numpy(float) - np.nan_to_num(r["parallax_zp"].to_numpy(float), nan=-0.017)
+    e3[known] = r["parallax_error"].to_numpy(float) * np.maximum(1.0, np.nan_to_num(r["ruwe"].to_numpy(float), nan=1.0))
+    sub = dr4.iloc[idx]
+    p4 = sub["parallax"].to_numpy(float) - np.nan_to_num(sub["parallax_zp"].to_numpy(float))
+    e4 = sub["parallax_error"].to_numpy(float) * np.maximum(1.0, np.nan_to_num(sub["ruwe"].to_numpy(float), nan=1.0))
+    agree = np.isfinite(p3) & np.isfinite(e3) & (np.abs(p4 - p3) <= NO_BIAS_SIGMA * np.hypot(e3, e4))
+    log.info("Gaia DR4: %d solutions without a parallax bias, %d of them confirmed by DR3's parallax; %d left out "
+             "(%d without a DR3 parallax)", len(idx), int(agree.sum()), int((~agree).sum()), int((~np.isfinite(p3)).sum()))
+    return dr4.drop(index=dr4.index[idx[~agree]]).reset_index(drop=True)
+
+
 def overlay_dr4(df: pd.DataFrame, core: pd.DataFrame) -> pd.DataFrame:
     """The DR3 rows `df` (gaia.load's) with DR4's values (core_dr4) where DR4 measures the parallax
     more precisely: its error, inflated by the RUWE as merge.gaia_parallax does, is smaller (DR4's
@@ -766,17 +804,23 @@ WORKERS_ENV = "GALMAP_GAIA_WORKERS"
 DR4_WORKERS = 3
 
 
+#: the version of the combined table beyond 200 pc: a cached table of an older one is made anew from
+#: the cached rows of the queries (2: the solutions without a parallax bias checked, check_no_bias)
+PRECISE_VERSION = 2
+
+
 def load_precise(refresh: bool = False, rel: Release | None = None) -> Path:
     """Gaia stars beyond 200 pc with a parallax better than about 1 % (see PRECISE_WHERE) of the
     release `rel` (default: release()), downloaded once into the archive cache; returns the Parquet
     file (bulk.precise_source reads it chunk by chunk, so that the millions of rows are never held
-    as one table). For DR4 that is combine_dr4's table, in DR3's columns, of its two queries (the
-    second one the binaries with an acceleration solution) and of the DR3 selection."""
+    as one table). For DR4 that is combine_dr4's table (gaia_dr4_precise_v2.parquet, PRECISE_VERSION),
+    in DR3's columns, of its two queries (the second one the binaries with an acceleration solution)
+    and of the DR3 selection."""
     rel = rel or release()
-    out = CACHE_DIR / "gaia" / f"gaia_{rel.key}_precise.parquet"
     if rel is DR3:
         fetch_xmatch("precise", chunks=PRECISE_CHUNKS, refresh=refresh, rel=rel)
-        return out
+        return CACHE_DIR / "gaia" / f"gaia_{rel.key}_precise.parquet"
+    out = CACHE_DIR / "gaia" / f"gaia_{rel.key}_precise_v{PRECISE_VERSION}.parquet"
     if out.exists() and not refresh:
         return out
     cache = CACHE_DIR / "gaia"
@@ -788,14 +832,19 @@ def load_precise(refresh: bool = False, rel: Release | None = None) -> Path:
 
     # (no references kept here, so that combine_dr4 frees its inputs as it goes: memory)
     combine_dr4(query("precise", PRECISE_CHUNKS, "precise_main"), query("precise_acc", ACC_CHUNKS, "precise_acc"),
-                pd.read_parquet(load_precise(refresh, DR3))).to_parquet(out, index=False)
+                pd.read_parquet(load_precise(refresh, DR3)), refresh=refresh, workers=workers).to_parquet(out, index=False)
+    # (the tables of the older versions)
+    for old in [cache / f"gaia_{rel.key}_precise.parquet", *cache.glob(f"gaia_{rel.key}_precise_v*.parquet")]:
+        if old != out:
+            old.unlink(missing_ok=True)
     return out
 
 
-def combine_dr4(main: pd.DataFrame, acc: pd.DataFrame, dr3: pd.DataFrame) -> pd.DataFrame:
+def combine_dr4(main: pd.DataFrame, acc: pd.DataFrame, dr3: pd.DataFrame, refresh: bool = False, workers: int = 1) -> pd.DataFrame:
     """The stars beyond 200 pc from Gaia DR4 (docs/GAIA_DR4.md), each star once, in DR3's columns:
-    the rows of both queries (reduce_dr4) with their DR3 numbers (normalise_dr4), without second
-    entries of stars measured twice (drop_duplicates), and with the stars of the DR3 selection (dr3,
+    the rows of both queries (reduce_dr4) with their DR3 numbers (normalise_dr4), the solutions
+    without a parallax bias only where DR3 confirms them (check_no_bias), without second entries of
+    stars measured twice (drop_duplicates), and with the stars of the DR3 selection (dr3,
     gaia_dr3_precise) that no DR4 star of the selection stands for (add_dr3_coverage). Which rows
     pass the selection is bulk.PRECISE's choice, as in the build."""
     from .. import bulk  # (bulk reads this module)
@@ -804,12 +853,13 @@ def combine_dr4(main: pd.DataFrame, acc: pd.DataFrame, dr3: pd.DataFrame) -> pd.
     t = pd.concat([main, acc], ignore_index=True).drop_duplicates("source_id")
     # each table is let go as soon as the next one is made (millions of rows: memory)
     del main, acc
+    no_bias = ~np.isfinite(pd.to_numeric(t[DR4.zero_point], errors="coerce").to_numpy(float)) if DR4.zero_point in t else np.zeros(len(t), bool)
     dr4 = normalise_dr4(t)
     del t
-    dr4 = drop_duplicates(dr4)
-    keep4 = bulk.PRECISE.keep(dr4)[0]
     if "parallax_zp" not in dr3 or dr3["parallax_zp"].isna().all():
         dr3 = dr3.assign(parallax_zp=parallax_zero_point(dr3))
+    dr4 = drop_duplicates(check_no_bias(dr4, no_bias, dr3, refresh, workers))
+    keep4 = bulk.PRECISE.keep(dr4)[0]
     keep3 = bulk.PRECISE.keep(dr3)[0]
     out = add_dr3_coverage(dr4, dr3, keep4, keep3)
     log.info("Gaia DR4: %d rows (%d from DR4: %d from gaia_source, %d with an acceleration solution), %d of them in the selection",

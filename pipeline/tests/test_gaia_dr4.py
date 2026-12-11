@@ -331,6 +331,35 @@ def test_combine_dr4_takes_the_binaries_and_the_dr3_stars_it_lacks():
     assert set(bulk.GAIA_COLUMNS + bulk.EXTRA_COLUMNS) <= set(out.columns)
 
 
+def test_solutions_without_a_parallax_bias_need_dr3s_confirmation(monkeypatch):
+    # DR4's source-environment solutions have no parallax bias: 1 agrees with its DR3 counterpart, 2
+    # does not (a faint source with a tiny formal error), 3's counterpart is not in the DR3 selection
+    # (asked for by number: agrees), 4 has no DR3 counterpart; 5 is a standard solution
+    nan = np.nan
+    dr4 = gaia.normalise_dr4(reduced(
+        source_id=[1, 2, 3, 4, 5], ra=[10.0, 20.0, 30.0, 40.0, 50.0], parallax=[2.0, 3.5, 1.2, 2.0, 2.0],
+        parallax_error=[0.02, 0.03, 0.01, 0.01, 0.01], tentative_parallax_bias=[nan, nan, nan, nan, -0.02],
+        dr3_probable=[11, 12, 13, -1, 15], dr3_probable_d=[1.0, 1.0, 1.0, np.inf, 1.0],
+    ))
+    dr3 = pd.DataFrame({
+        "source_id": np.array([11, 12, 15], np.int64), "parallax": [2.03, 0.4, 2.0], "parallax_error": [0.02, 0.05, 0.02],
+        "ruwe": [1.0, 1.0, 1.0], "parallax_zp": [-0.02, -0.02, -0.02],
+    })
+    asked = []
+
+    def fetch_ids(ids, refresh=False, workers=1):
+        asked.extend(int(v) for v in ids)
+        return pd.DataFrame({"source_id": np.array([13], np.int64), "parallax": [1.21], "parallax_error": [0.02], "ruwe": [1.1],
+                             "phot_g_mean_mag": [15.0], "nu_eff_used_in_astrometry": [1.5], "pseudocolour": [nan], "ecl_lat": [10.0],
+                             "astrometric_params_solved": [31]})
+
+    monkeypatch.setattr(gaia, "fetch_ids", fetch_ids)
+    no_bias = np.array([True, True, True, True, False])
+    out = gaia.check_no_bias(dr4, no_bias, dr3)
+    assert asked == [13]
+    assert sorted(out["dr4_source_id"]) == [1, 3, 5]
+
+
 def test_queries_within_200_pc():
     q = gaia.DR4_QUERIES["near"].format(cols=gaia.DR4_COLS["near"], lo=0, hi=10)
     # reliable standard solutions with enough visibility periods, and the binaries' orbits; not the

@@ -2,6 +2,13 @@
 
 Every round of changes that goes live raises the version by 0.01 (README, *Versions*).
 
+## 2.05 (2026-12-11)
+
+* Beyond 200 pc too, a star of DR4's source-environment pipeline counts only where DR3 confirms
+  its parallax: many such solutions, of faint sources above all, put stars far from where they are
+  with errors much smaller than Gaia measures at their brightness. A star DR3 measured precisely
+  stays with DR3's values.
+
 ## 2.04 (2026-12-11)
 
 * A catalogue star takes the values of a solution of DR4's source-environment pipeline (close

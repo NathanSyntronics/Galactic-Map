@@ -20,6 +20,11 @@ stars within 200 pc and the Gaia values of the catalogue stars (before, all from
   the non-single-star models) no visibility periods at all (0), although their observations have
   plenty. The condition therefore holds for the standard solutions only (`astrometry_origin` is
   `all_source_astrometry`); otherwise all those stars, many binaries among them, would be missing.
+* **The source-environment solutions** (DR4's pipeline for close pairs, without a parallax bias, a
+  RUWE or a reliability flag) count only where DR3 confirms them: their DR3 counterpart's parallax
+  (from the DR3 selection, else asked for by number) agrees within 3σ, the errors inflated by the
+  RUWE (`check_no_bias`). Many of them, faint sources above all, are far off with formal errors far
+  below what Gaia measures at their brightness; one without a DR3 counterpart is left out.
 * **Binaries with an acceleration solution.** `gaia_source` has no parallax for them; their
   astrometry comes from `nss_acceleration_astro` (the second query, `precise_acc`), their photometry
   from `gaia_source`. The orbit solutions' astrometry is in `gaia_source` itself.
@@ -137,8 +142,9 @@ stars within 200 pc and the Gaia values of the catalogue stars (before, all from
   sets it 4.5 hours into the job): what arrived stays in the cache, the next run goes on from
   there (`DownloadIncomplete`), and the rest of the job has time.
 * **Cache files.** `gaia_dr4_precise_main.parquet` and `gaia_dr4_precise_acc.parquet` hold the two
-  queries' rows, one per DR4 source (`reduce_dr4`); `gaia_dr4_precise.parquet` the combined table
-  the build reads (`combine_dr4`). Within 200 pc likewise `gaia_dr4_near_rows.parquet`,
+  queries' rows, one per DR4 source (`reduce_dr4`); `gaia_dr4_precise_v2.parquet` the combined table
+  the build reads (`combine_dr4`; `PRECISE_VERSION` makes an older one anew from the cached rows),
+  `gaia_dr3_by_id.parquet` the DR3 values asked for by number (with the numbers asked for). Within 200 pc likewise `gaia_dr4_near_rows.parquet`,
   `gaia_dr4_near_acc_rows.parquet` and `gaia_dr4_near_v3.parquet` (`load_near`; the version in
   its name, `NEAR_VERSION`, makes an older table anew from the cached rows). The pieces are kept
   in `dr4_<query>_parts` until a query is complete. The DR3 cache stays as it is.
@@ -170,11 +176,6 @@ stars within 200 pc and the Gaia values of the catalogue stars (before, all from
 Tests: `pipeline/tests/test_gaia_dr4.py`.
 
 ## Open points
-
-* **Source-environment solutions beyond 200 pc.** The precise query takes them as they are; in
-  samples a sixth of those with a DR3 parallax disagree with it by more than 3σ, most of them faint
-  sources with formal errors far below what Gaia measures at their brightness. They need the same
-  check as the catalogue stars' (DR3's parallaxes of their counterparts).
 
 * **Photometry.** DR4's G band and its zero points differ slightly from DR3's (hence the
   asymmetric ΔG window of `probable_match`). The colour–temperature relations of the map were
