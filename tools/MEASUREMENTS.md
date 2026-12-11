@@ -229,6 +229,16 @@ second; over the internet, loading the data takes most of the time. A Sun–Bete
   320 MB). Far Gaia stars (beyond 700 ly) in the 12 deepest nodes read: 1,233 of 1,234 with DR4
   values; cards checked: a DR4 star with its DR3 number and one without say "Gaia DR4", a star kept
   from DR3 says "Gaia DR3". The map around the Sun at 50 ly: 2,375 links, as with 1.36.
+* The catalogue stars' DR4 values (2.01, CI, 10–11 December 2026, three workers): 2,835,077 DR3
+  numbers in 1,418 queries of 2,000 in 9,400 s (about 20 s a query, three at once); 2,802,651 with
+  a DR4 counterpart, 2,690,415 of them with a more precise parallax (these take DR4's values). AT-HYG's
+  parallaxes then: 2,519,210 Gaia, 3,934 Hipparcos (2,142 of them preferred over a high-RUWE Gaia
+  solution; 2.00: 2,510,728, 8,483 and 6,030); new GCNS rows with DR4 values: 260,459 of 279,972.
+* The query within 200 pc (2.01): its 256 pieces in about 70 min, its acceleration part (64 pieces)
+  51 by the deadline in 43 min, the rest in the next run.
+* The build 2.01 with the catalogue stars on DR4 but the field still on DR3: 13,573,672 stars
+  (2.00: 13,554,654), within 100 pc 303,532 (305,781), within 200 pc 2,024,345 (2,024,189),
+  73,415 systems (72,538); the build itself 298 s.
 * `combine_dr4` at full scale with synthetic rows (10.6 M + 0.9 M DR4 rows, 5.8 M DR3 rows, random
   positions; the tables written as Parquet, then read and combined in a new process): reading them
   4.4 GB at most, combining 66 s and 10.6 GB at most (1.36); with each table let go as soon as the
