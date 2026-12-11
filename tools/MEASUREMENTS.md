@@ -239,6 +239,19 @@ second; over the internet, loading the data takes most of the time. A Sun–Bete
 * The build 2.01 with the catalogue stars on DR4 but the field still on DR3: 13,573,672 stars
   (2.00: 13,554,654), within 100 pc 303,532 (305,781), within 200 pc 2,024,345 (2,024,189),
   73,415 systems (72,538); the build itself 298 s.
+* The field within 200 pc from DR4 (2.01, the run after, its last 13 acceleration pieces in 33 min):
+  2,177,277 DR4 sources, 2,131,583 with their DR3 number (35,635 by a neighbour that is no probable
+  match); 104,118 stars of the DR3 field without a DR4 counterpart by number, 659 of them found by
+  position, 103,459 kept from DR3; 2,280,736 candidates, 2,166,570 better than 10 %, 495,018 in the
+  catalogue already, 1,671,552 added (2.00: 1,503,950). Within 20 pc 139 rows the census does not
+  confirm left out (108 with precise parallaxes; 2.00: 34 and 1).
+* The build 2.01 with all three parts on DR4: 13,738,517 stars, within 100 pc 315,142 (2.00:
+  305,781), within 200 pc 2,191,074 (2,024,189), 102,426 named; wide-binary links 82,828 (64,725),
+  89,213 systems (72,538); the build itself 473 s. Live: 537 MB of star data in 130 packs, 10,719
+  nodes; field stars (330–650 ly) in the 40 deepest nodes nearby: 575 of 598 with DR4 values; cards
+  checked: a field star with DR4 values and one only DR4 has say "Gaia DR4", one kept from DR3
+  "Gaia DR3", R Cancri "AT-HYG, Gaia DR4", Antares (Hipparcos values) "AT-HYG"; around the Sun at
+  50 ly 2,376 links (2.00: 2,375).
 * `combine_dr4` at full scale with synthetic rows (10.6 M + 0.9 M DR4 rows, 5.8 M DR3 rows, random
   positions; the tables written as Parquet, then read and combined in a new process): reading them
   4.4 GB at most, combining 66 s and 10.6 GB at most (1.36); with each table let go as soon as the
