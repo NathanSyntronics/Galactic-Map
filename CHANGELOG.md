@@ -2,6 +2,12 @@
 
 Every round of changes that goes live raises the version by 0.01 (README, *Versions*).
 
+## 2.09 (2026-12-11)
+
+* A Gaia star that SIMBAD knows by an HD number is called and designated by it (HD 173195, not
+  BD+04 3857 with a Gaia number), unless another star of the map has that number; the
+  Durchmusterung number stays an alternative name.
+
 ## 2.08 (2026-12-11)
 
 * The planets are back on the map: 2.07's planet file carried the Solar System's planet numbers

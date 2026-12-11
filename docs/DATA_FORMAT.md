@@ -263,7 +263,11 @@ object keys they are strings).
 
 The display name is the English Wikipedia article title when there is one (it is
 the best available measure of which name is most commonly used), otherwise the
-IAU name, otherwise the best-ranked candidate. Stars whose best name has rank
+IAU name, otherwise the best-ranked candidate. A Durchmusterung number (BD, CD, CPD) gives way to
+the star's HD number: its own, else the plain "HD n" of its SIMBAD object when no other star has
+that number (HD 173195, not BD+04 3857); the DM number stays an alternative. A star known only by
+its Gaia number is designated by its SIMBAD main identifier when that ranks ≤ 7, or is an HD, HIP or
+HR number no other star has. Stars whose best name has rank
 ≤ 7 get an `extra.n` entry; all others are labelled with their primary
 designation.
 

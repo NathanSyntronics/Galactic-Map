@@ -105,6 +105,28 @@ def test_no_two_stars_with_one_name():
     assert len(set(names)) == len(names)
 
 
+def test_a_gaia_star_takes_the_hd_number_simbad_knows_it_by():
+    """HD 173195: a Gaia star whose SIMBAD object is HD 173195 (found by position) is called so and
+    designated so; the Durchmusterung number stays an alternative. Not when another star has it."""
+    from galmap.flags import Desig
+    from galmap.naming import assign_names
+
+    gaia = 4283666073144236032
+    s = _frame([
+        {"gaia": gaia, "simbad_main_id": "HD 173195", "ra": 280.99, "dec": 4.65},
+        {"gaia": 11, "simbad_main_id": "HD 5", "ra": 20.0, "dec": 4.65},
+        {"hd": 5, "hip": 77, "ra": 30.0, "dec": 4.65},
+    ])
+    ext = {0: {"simbad": ["BD+04  3857", "HD 173195", "TYC  455-2021-1", "Gaia DR2 4283666073144236032"]},
+           1: {"simbad": ["BD+00  1", "HD 5"]}}
+    out = assign_names(s, ext)
+    assert out["name_en"][0] == "HD 173195"
+    assert out["desig_cat"][0] == Desig.HD and out["desig_lo"][0] == 173195
+    # HD 5 is another star's: the Gaia star keeps its DM name and its Gaia designation
+    assert out["name_en"][1] == "BD+00 1"
+    assert out["desig_cat"][1] == Desig.GAIA_DR3
+
+
 def test_wikipedia_title_rules():
     from galmap.naming import P_IAU, P_SIMBAD, P_WIKI, Cand, choose
 
@@ -496,6 +518,15 @@ def test_hd_number_beats_durchmusterung_number():
     assert prefer_hd_over_durchmusterung(best, [], {"hd": None})[0].en == "BD+16 523"
     lhs = Cand("LHS 288", None, Rank.SURVEY, P_SIMBAD, src="simbad")
     assert prefer_hd_over_durchmusterung(lhs, [], {"hd": 123})[0].en == "LHS 288"
+    # a Gaia star without catalogue numbers: the HD number of its SIMBAD object (HD 173195)
+    bd = Cand("BD+04 3857", None, Rank.SURVEY, P_SIMBAD, src="simbad")
+    ids = ["TIC 170168990", "BD+04  3857", "HD 173195", "TYC  455-2021-1", "2MASS J18435716+0439152"]
+    out, alts = prefer_hd_over_durchmusterung(bd, [], {"hd": None}, ids)
+    assert out.en == "HD 173195" and alts == ["BD+04 3857"]
+    # not when another star has that number, nor a component's ("HD 1234B") or two different ones
+    assert prefer_hd_over_durchmusterung(bd, [], {"hd": None}, ids, {173195})[0].en == "BD+04 3857"
+    assert prefer_hd_over_durchmusterung(bd, [], {"hd": None}, ["HD 1234B"])[0].en == "BD+04 3857"
+    assert prefer_hd_over_durchmusterung(bd, [], {"hd": None}, ["HD 1", "HD 2"])[0].en == "BD+04 3857"
 
 
 def test_designation_text_matches_the_web_app():

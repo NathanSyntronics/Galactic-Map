@@ -589,14 +589,25 @@ def choose(cands: list[Cand]) -> tuple[Cand | None, list[str]]:
 _DM_RE = re.compile(r"^(?:BD|CD|CPD|SD)\s?[+-]\d")
 
 
-def prefer_hd_over_durchmusterung(best: Cand | None, alts: list[str], row) -> tuple[Cand | None, list[str]]:
+_HD_RE = re.compile(r"^HD\s*(\d+)$")
+
+
+def prefer_hd_over_durchmusterung(
+    best: Cand | None, alts: list[str], row, simbad_ids: list[str] | None = None, taken_hd: set[int] | frozenset = frozenset(),
+) -> tuple[Cand | None, list[str]]:
     """A star whose best name is a Durchmusterung number (BD, CD, CPD) but that has an HD number is
-    known by the HD number ("HD 24357", not "BD+16 523"); the DM number becomes an alternative."""
+    known by the HD number ("HD 24357", not "BD+16 523"); the DM number becomes an alternative. The
+    HD number is the row's own, else the one of its SIMBAD object (`simbad_ids`, a plain "HD n")
+    when no other star has it (`taken_hd`): HD 173195, a Gaia star that SIMBAD calls so."""
     if best is None or best.rank != Rank.SURVEY or best.src == "wiki" or not _DM_RE.match(best.en):
         return best, alts
     hd = row.get("hd")
     if hd is None or pd.isna(hd):
-        return best, alts
+        found = [int(m.group(1)) for m in (_HD_RE.match(re.sub(r"\s+", " ", str(x)).strip()) for x in simbad_ids or []) if m]
+        found = [v for v in dict.fromkeys(found) if v not in taken_hd]
+        if len(found) != 1:
+            return best, alts
+        hd = found[0]
     hd_name = f"HD {int(hd)}"
     alts = [best.en] + [a for a in alts if a not in (best.en, hd_name)]
     return Cand(hd_name, None, Rank.SURVEY, P_GENERATED, src="generated"), alts
@@ -872,12 +883,14 @@ def assign_names(s: pd.DataFrame, external: dict[int, dict]) -> pd.DataFrame:
 
     bayer_sys: dict[int, tuple[str, str | None]] = {}
     sys_title: dict[int, tuple[str, str | None]] = {}
+    # the HD numbers of the catalogue rows: a SIMBAD "HD n" of another row does not name a Gaia star
+    hd_taken = set(int(v) for v in s["hd"].dropna()) if "hd" in s else set()
     for i in rows:
         r = row_of(i)
         ext = external.get(int(s.index[i]), {})
         cands = candidates(r, ext)
         best, alts = choose(cands)
-        best, alts = prefer_hd_over_durchmusterung(best, alts, r)
+        best, alts = prefer_hd_over_durchmusterung(best, alts, r, ext.get("simbad"), hd_taken)
         desigs = [d for _, d in catalogue_designations(r)]
         cname = r.get("census_name")
         if best is None or best.rank > Rank.NAMED_MAX:
@@ -1401,16 +1414,28 @@ def assign_names(s: pd.DataFrame, external: dict[int, dict]) -> pd.DataFrame:
     for i in np.nonzero(~simple)[0]:
         c, lo, hi, st = primary_designation(row_of(i))
         dc[i], dlo[i], dhi[i], dstr[i] = c, lo, hi, st
-    # Stars known only by a Gaia number get their SIMBAD main identifier (e.g. "LP 816-60") instead.
+    # Stars known only by a Gaia number get their SIMBAD main identifier (e.g. "LP 816-60") instead;
+    # an HD, HIP or HR number as such (HD 173195), unless another star has it.
     if "simbad_main_id" in s:
         mid = s["simbad_main_id"].to_numpy(dtype=object)
         swapped = 0
         # not when it is another star's display name: the census star "2MASS J01530103+2937044",
         # which SIMBAD calls "* alf Tri B", next to the census star alpha Tri B
         shown = {v for v in name_en[name_rank <= Rank.NAMED_MAX] if v}
+        numbered = {c: set(int(v) for v in s[c].dropna()) if c in s else set() for c in ("hd", "hip", "hr")}
+        kinds = {"HD": ("hd", Desig.HD), "HIP": ("hip", Desig.HIP), "HR": ("hr", Desig.HR)}
         for i in np.nonzero((dc == Desig.GAIA_DR3) & pd.notna(mid))[0]:
             m = str(mid[i]).strip()
             m = prettify_simbad(m) or re.sub(r"\s+", " ", m)
+            num = re.fullmatch(r"(HD|HIP|HR) (\d+)", m)
+            if num:
+                col, cat = kinds[num.group(1)]
+                v = int(num.group(2))
+                if v not in numbered[col]:
+                    dc[i], dlo[i], dhi[i], dstr[i] = cat, v, 0, None
+                    numbered[col].add(v)
+                    swapped += 1
+                continue
             if m and not m.startswith("Gaia") and classify_title(m) <= Rank.SURVEY and (m not in shown or name_en[i] == m):
                 dc[i], dlo[i], dhi[i], dstr[i] = Desig.STRING, 0, 0, m
                 swapped += 1
