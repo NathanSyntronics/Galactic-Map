@@ -568,6 +568,10 @@ cd pipeline
 The app reads the star data from `VITE_DATA_URL` when it is set (e.g. object storage with range
 requests), otherwise from `data/` next to it.
 
+To see where a star gains or loses a value or a name, the build follows the Gaia DR3 numbers in
+`GALMAP_TRACE_GAIA` (separated by commas) through its steps and logs their rows and their
+neighbours' (`pipeline/galmap/trace.py`).
+
 ### Versions
 
 The version is shown under *Info* in the settings panel and in *About & sources*: 1.00 is the

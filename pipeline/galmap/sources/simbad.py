@@ -19,6 +19,7 @@ import pandas as pd
 from scipy.spatial import cKDTree
 
 from ..coords import propagate, unit_vectors
+from .. import trace
 from ..download import CACHE_DIR, exact_int64, tap_sync
 from ..names import letters_conflict
 
@@ -142,8 +143,11 @@ def load_by_gaia(ids, refresh: bool = False) -> tuple[pd.DataFrame, pd.DataFrame
         for k in range(0, len(todo), BY_GAIA_PER_QUERY):
             chunk = todo[k : k + BY_GAIA_PER_QUERY]
             names = ",".join(f"'Gaia DR3 {int(v)}','Gaia DR2 {int(v)}'" for v in chunk)
-            hit = tap_sync(TAP, f"SELECT i.oidref FROM ident AS i WHERE i.id IN ({names})", mirrors=TAP_MIRRORS, timeout=600)
+            hit = tap_sync(TAP, f"SELECT i.oidref, i.id FROM ident AS i WHERE i.id IN ({names})", mirrors=TAP_MIRRORS, timeout=600)
             oids = sorted(set(pd.to_numeric(hit["oidref"]).astype("int64").tolist())) if len(hit) else []
+            for n in trace.ids():
+                if n in chunk:
+                    trace.note("SIMBAD by Gaia", "Gaia DR3 %d asked: %s", n, hit[hit["id"].astype(str).str.endswith(f" {n}")].values.tolist() if len(hit) else [])
             if oids:
                 o = ",".join(str(v) for v in oids)
                 frames_b.append(tap_sync(TAP, f"SELECT {BASIC_COLUMNS} FROM basic AS b WHERE b.oid IN ({o})", mirrors=TAP_MIRRORS, timeout=600))
@@ -207,6 +211,10 @@ def missed(stars: pd.DataFrame, ident: pd.DataFrame) -> np.ndarray:
     g, h = stars["gaia"].astype("Int64"), stars["hip"].astype("Int64")
     near = stars["plx"].to_numpy(float) > MIN_PLX
     todo = near & g.notna().to_numpy() & ~g.isin(named_g).to_numpy() & ~h.isin(named_h).to_numpy()
+    for n in trace.ids():
+        at = np.nonzero((g == n).fillna(False).to_numpy())[0]
+        trace.note("SIMBAD missed", "Gaia DR3 %d: rows %s, asked %s, named by SIMBAD's selection %s", n, at.tolist(),
+                   [bool(todo[i]) for i in at], n in named_g)
     return g[todo].astype("int64").to_numpy()
 
 
@@ -296,6 +304,10 @@ def attach(stars: pd.DataFrame, basic: pd.DataFrame, ident: pd.DataFrame) -> tup
                 pos_matched += 1
                 break
     log.info("SIMBAD: %d further stars matched by position (%d inconsistent neighbours rejected)", pos_matched, rejected)
+    for n in trace.ids():
+        at = np.nonzero((sg == n).fillna(False).to_numpy())[0]
+        trace.note("SIMBAD attach", "Gaia DR3 %d: rows %s, objects %s, by position %s, plx %s", n, at.tolist(), row_oid[at].tolist(),
+                   [int(i) in set(int(t) for t in todo) for i in at], plx[at].tolist())
     pos = np.zeros(len(stars), bool)
     pos[[i for i in todo if row_oid[i] >= 0]] = True
 

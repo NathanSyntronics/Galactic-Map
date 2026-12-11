@@ -19,7 +19,7 @@ import numpy as np
 import pandas as pd
 import requests
 
-from . import bulk, derive, merge, naming, systems
+from . import bulk, derive, merge, naming, systems, trace
 from .download import CACHE_DIR, SourceError, fetch
 from .flags import Desig, Flag, Rank
 from .names import GREEK, designation_key, letters_conflict, split_component
@@ -307,6 +307,7 @@ def build(
             near = gaia.load_field(refresh, rel_near)
         # (with DR4 also the stars inside 100 pc that the GCNS lacks: no upper parallax limit)
         s = merge.add_gaia_field(s, near, **({"max_plx": np.inf} if rel_near is not gaia.DR3 else {}))
+        trace.rows(s, "after the Gaia field")
         if "dr4_source_id" in near:
             g_census = pd.concat([g_census, near[near["parallax"].to_numpy(float) > census20.NEAR_PLX]], ignore_index=True)
         del near
@@ -325,7 +326,9 @@ def build(
         if len(promoted):
             s = merge.add_gaia_field(s, promoted, **sel.kwargs())
     s = merge.dedupe_against_gaia(s)
+    trace.rows(s, "after the dedupe")
     s = merge.merge_census(s, census20.load(refresh, gaia=g_census))
+    trace.rows(s, "after the census")
     s = pd.concat([s, sun_row()], ignore_index=True)
     s["is_sun"] = s["is_sun"].fillna(False).astype(bool)
     s["src"] = s["src"].fillna(0).astype(np.int64)
@@ -337,6 +340,7 @@ def build(
     for c in ("brown_dwarf", "white_dwarf"):
         s[c] = s[c].fillna(False).astype(bool)
     s = derive.positions(s)
+    trace.rows(s, "after positions")
 
     # SIMBAD: identifiers, object types and spectral types for everything within ~100 pc
     sb_idents: dict[int, list[str]] = {}
@@ -357,6 +361,7 @@ def build(
         if sources_bulk:
             lookups.simbad = simbad.SimbadByGaia(basic, ident, taken=set(int(v) for v in sb_info["simbad_oid"].dropna()))
         s = pd.concat([s, sb_info], axis=1)
+        trace.rows(s, "after SIMBAD")
         # double stars beyond 100 pc: their WDS numbers by HIP and Gaia number
         try:
             more = simbad.wds_of(s, simbad.load_wds(refresh))
@@ -399,6 +404,7 @@ def build(
     # IAU names last: their designations are also matched against the SIMBAD and Wikidata names
     ext = external_names(s, iau.load(refresh), ext)
     s = naming.assign_names(s, ext)
+    trace.rows(s, "after naming")
     planet_hosts.name_hosts(s)
     sun = s["is_sun"].to_numpy()
     s.loc[sun, ["name_rank", "name_en", "name_de", "desig_cat", "desig_str"]] = [Rank.IAU, "Sun", "Sonne", Desig.STRING, "Sun"]

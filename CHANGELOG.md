@@ -19,8 +19,7 @@ Every round of changes that goes live raises the version by 0.01 (README, *Versi
 * Stars that SIMBAD lists without a parallax of 10 mas or more (Gaia DR4 brought them within 100 pc,
   or DR3 measured none) get their names and identifiers too, looked up by their Gaia numbers.
 * A catalogue entry without a usable distance gives its names and numbers (HD, Tycho, Hipparcos) to
-  the Gaia star at its position, of the same brightness, instead of being dropped: HD 173195 is
-  called so again.
+  the Gaia star at its position, of the same brightness, instead of being dropped.
 
 ## 2.05 (2026-12-11)
 
