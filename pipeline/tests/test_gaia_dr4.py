@@ -47,12 +47,12 @@ def dr4_rows() -> pd.DataFrame:
     """Rows of the DR4 precise query as the archive's CSV gives them (strings)."""
     return pd.DataFrame(
         {
-            # 100: two neighbours, the nearer one a probable match; 200: a neighbour that is not a
-            # probable match; 300 and 301: a DR3 source resolved into two in DR4 (both claim 31);
-            # 400: no neighbour at all
+            # 100: two neighbours, the farther one a probable match; 200: a neighbour that is not a
+            # probable match (2.5 mag brighter, 90 mas away); 300 and 301: a DR3 source resolved into
+            # two in DR4 (both claim 31); 400: no neighbour at all
             "source_id": ["100", "100", "200", "300", "301", "400"],
             "dr3_source_id": ["5853498713190525696", "12", "21", "31", "31", ""],
-            "angular_distance": ["3.5", "1.0", "2.0", "40.0", "10.0", ""],
+            "angular_distance": ["3.5", "1.0", "90.0", "40.0", "10.0", ""],
             "probable_match": ["true", "false", "false", "true", "true", ""],
             "magnitude_difference": ["0.01", "3.0", "2.5", "0.2", "0.1", ""],
             "ra": ["10", "10", "20", "30", "30.0001", "40"],
@@ -199,8 +199,22 @@ def test_reduce_dr4_keeps_the_nearest_neighbours():
     rows.loc[2, ["magnitude_difference", "angular_distance"]] = ["0.1", "90"]
     t = gaia.reduce_dr4(rows).set_index("source_id")
     assert t.loc[200, "dr3_probable"] == -1 and t.loc[200, "dr3_loose"] == 21 and t.loc[200, "dr3_loose_d"] == 90
-    assert t.loc[100, "dr3_loose"] == -1  # (its other neighbour is 3 mag brighter)
+    # (its other neighbour is 3 mag brighter, but at the same position: within TIGHT_MAS)
+    assert t.loc[100, "dr3_loose"] == 12 and t.loc[100, "dr3_probable"] == 5853498713190525696
     assert t["unreliable_astrometry"].dtype == bool and t.loc[200, "unreliable_astrometry"]
+
+
+def test_a_dr3_neighbour_at_the_same_position_is_the_counterpart_whatever_its_magnitude():
+    # DR3 gives some sources no G magnitude: the archive makes none of their counterparts a
+    # probable match, and their magnitude difference is unknown
+    def counterpart_of_200(distance: str) -> int:
+        rows = dr4_rows()
+        rows.loc[2, ["magnitude_difference", "angular_distance"]] = ["", distance]
+        t = gaia.dr3_counterparts(gaia._numeric(rows))
+        return int(t.loc[t["source_id"] == 200, "dr3_source_id"].iloc[0])
+
+    assert counterpart_of_200("0.4") == 21
+    assert counterpart_of_200("65") == -1  # (beyond TIGHT_MAS the magnitudes must agree)
 
 
 def test_resolve_dr3_gives_each_number_once():
@@ -217,41 +231,43 @@ def test_resolve_dr3_gives_each_number_once():
 def test_a_star_measured_twice_stays_once_as_the_better_entry():
     mas = 1 / 3.6e6
     t = gaia.normalise_dr4(reduced(
-        source_id=[1, 2, 3, 4, 5],
-        # 1 and 2: 50 mas apart, the same star (2 measured better, 1 has the DR3 number); 3: 50 mas
-        # from 4 but 2 mag fainter (a companion); 5: far away
-        ra=[10.0, 10.0 + 50 * mas, 20.0, 20.0 + 50 * mas, 30.0],
-        parallax=[2.0, 2.01, 3.0, 3.0, 1.0], parallax_error=[0.02, 0.01, 0.01, 0.01, 0.01],
-        phot_g_mean_mag=[13.0, 13.1, 15.0, 13.0, 12.0],
-        dr3_probable=[11, -1, -1, -1, -1], dr3_probable_d=[5.0, np.inf, np.inf, np.inf, np.inf],
+        source_id=[1, 2, 3, 4, 5, 6, 7],
+        # 1 and 2: 50 mas apart, the same star (2 measured better, 1 has the DR3 number); 3: 100 mas
+        # from 4 but 2 mag fainter (a companion); 5: far away; 6 and 7: 30 mas apart, 3 mag apart
+        # (closer than Gaia can tell two sources apart: the same star)
+        ra=[10.0, 10.0 + 50 * mas, 20.0, 20.0 + 100 * mas, 30.0, 40.0, 40.0 + 30 * mas],
+        parallax=[2.0, 2.01, 3.0, 3.0, 1.0, 4.0, 4.0], parallax_error=[0.02, 0.01, 0.01, 0.01, 0.01, 0.01, 0.02],
+        phot_g_mean_mag=[13.0, 13.1, 15.0, 13.0, 12.0, 14.0, 17.0],
+        dr3_probable=[11, -1, -1, -1, -1, -1, -1], dr3_probable_d=[5.0, np.inf, np.inf, np.inf, np.inf, np.inf, np.inf],
     ))
     out = gaia.drop_duplicates(t).set_index("dr4_source_id")
-    assert sorted(out.index) == [2, 3, 4, 5]
+    assert sorted(out.index) == [2, 3, 4, 5, 6]
     assert out.loc[2, "source_id"] == 11  # the DR3 number goes to the entry kept
 
 
 def test_the_dr3_selection_is_covered_once():
     mas = 1 / 3.6e6
     dr4 = gaia.normalise_dr4(reduced(
-        source_id=[1, 2, 3],
-        ra=[10.0, 20.0, 30.0], phot_g_mean_mag=[13.0, 13.0, 13.0],
-        dr3_probable=[101, -1, 103], dr3_probable_d=[5.0, np.inf, 5.0],
+        source_id=[1, 2, 3, 6],
+        ra=[10.0, 20.0, 30.0, 60.0], phot_g_mean_mag=[13.0, 13.0, 13.0, 13.0],
+        dr3_probable=[101, -1, 103, -1], dr3_probable_d=[5.0, np.inf, 5.0, np.inf],
     ))
     dr3 = pd.DataFrame({
         # 101: DR4 star 1; 102: DR4 star 2 by position (100 mas, after 1.5 years at 40 mas/yr);
         # 103: DR4 star 3, which does not pass the selection, so it is kept from DR3; 104: nowhere in DR4;
-        # 105: not in the selection
-        "source_id": np.array([101, 102, 103, 104, 105], np.int64),
-        "ra": [10.0, 20.0, 30.0, 40.0, 50.0], "dec": [0.0, -100 * mas, 0.0, 0.0, 0.0],
-        "pmra": [0.0, 0.0, 0.0, 0.0, 0.0], "pmdec": [0.0, 40.0, 0.0, 0.0, 0.0],
-        "parallax": [2.0, 2.0, 2.0, 2.0, 2.0], "parallax_error": [0.01] * 5, "phot_g_mean_mag": [13.0] * 5,
-        "astrometric_params_solved": [31] * 5, "parallax_zp": [-0.02] * 5,
+        # 105: not in the selection; 106: DR4 star 6 (10 mas away), without a G magnitude in DR3
+        "source_id": np.array([101, 102, 103, 104, 105, 106], np.int64),
+        "ra": [10.0, 20.0, 30.0, 40.0, 50.0, 60.0], "dec": [0.0, -100 * mas, 0.0, 0.0, 0.0, 10 * mas],
+        "pmra": [0.0] * 6, "pmdec": [0.0, 40.0, 0.0, 0.0, 0.0, 0.0],
+        "parallax": [2.0] * 6, "parallax_error": [0.01] * 6, "phot_g_mean_mag": [13.0] * 5 + [np.nan],
+        "astrometric_params_solved": [31] * 6, "parallax_zp": [-0.02] * 6,
     })
-    keep4 = np.array([True, True, False])
-    keep3 = np.array([True, True, True, True, False])
+    keep4 = np.array([True, True, False, True])
+    keep3 = np.array([True, True, True, True, False, True])
     out = gaia.add_dr3_coverage(dr4, dr3, keep4, keep3)
     by = out.set_index("dr4_source_id")
     assert by.loc[1, "source_id"] == 101 and by.loc[2, "source_id"] == 102  # found by position
+    assert by.loc[6, "source_id"] == 106
     kept3 = out[out["dr4_source_id"] < 0]
     assert sorted(kept3["source_id"]) == [103, 104]
     assert (kept3["ref_epoch"] == gaia.DR3.epoch).all()
@@ -360,42 +376,50 @@ def test_core_dr4_measures_the_acceleration_solutions_anew():
         dict(dr3_source_id=7, source_id=701, angular_distance=450.0, probable_match="false", ra=10.0 + shift, pmra=300.0, pmdec=0.0,
              magnitude_difference=0.03),
         dict(dr3_source_id=8, source_id=801, angular_distance=1.0, probable_match="false", ra=20.0, pmra=0.0, pmdec=0.0,
-             magnitude_difference=2.0),                                                 # another star (2 mag)
+             magnitude_difference=2.0),                                     # 2 mag apart, at its position
         dict(dr3_source_id=9, source_id=901, angular_distance=5.0, ra=30.0, pmra=0.0, pmdec=0.0),
         dict(dr3_source_id=9, source_id=902, angular_distance=1.0, probable_match="false", ra=30.0, pmra=0.0, pmdec=0.0),
         dict(dr3_source_id=11, source_id=1001, angular_distance=5.0, ra=40.0, pmra=0.0, pmdec=0.0),
         dict(dr3_source_id=10, source_id=1001, angular_distance=100.0, probable_match="false", ra=40.0, pmra=0.0, pmdec=0.0),
+        # 12 has no G magnitude in DR3: no probable match, no magnitude difference
+        dict(dr3_source_id=12, source_id=1201, angular_distance=0.3, probable_match="false", ra=50.0, pmra=0.0, pmdec=0.0,
+             magnitude_difference=""),
     ])
-    dr3 = pd.DataFrame({"source_id": np.array([7, 8, 9, 10, 11], np.int64), "ra": [10.0, 20.0, 30.0, 40.0, 40.0],
-                        "dec": [0.0, 0.0, 0.0, 0.1 / 3600, 0.0]})
+    dr3 = pd.DataFrame({"source_id": np.array([7, 8, 9, 10, 11, 12], np.int64), "ra": [10.0, 20.0, 30.0, 40.0, 40.0, 50.0],
+                        "dec": [0.0, 0.0, 0.0, 0.1 / 3600, 0.0, 0.0]})
     assert dict(gaia.core_dr4(t).set_index("source_id")["dr4_source_id"]) == {9: 901, 11: 1001}
-    # with the DR3 positions: 7 takes 701; 9 keeps its probable match, 10 finds 1001 taken
-    assert dict(gaia.core_dr4(t, dr3).set_index("source_id")["dr4_source_id"]) == {7: 701, 9: 901, 11: 1001}
+    # with the DR3 positions: 7 takes 701 and 12 1201; 8 takes 801 (2 mag apart, but at its position:
+    # within TIGHT_MAS); 9 keeps its probable match, 10 finds 1001 taken
+    got = dict(gaia.core_dr4(t, dr3).set_index("source_id")["dr4_source_id"])
+    assert got == {7: 701, 8: 801, 9: 901, 11: 1001, 12: 1201}
 
 
-def test_acceleration_solutions_find_their_dr3_neighbours(monkeypatch):
+def test_dr3_neighbours_measured_anew(monkeypatch):
     shift = 300.0 * 1.5 / 3.6e6
     acc = pd.DataFrame({
-        "source_id": np.array([501, 502, 503, 504], np.int64), "ra": [10.0 + shift, 20.0, 30.0 + 200 / 3.6e6, 40.0],
-        "dec": 0.0, "pmra": [300.0, 0.0, 133.3333, 0.0], "pmdec": 0.0, "ref_epoch": 2017.5,
-        "dr3_probable": np.array([-1, 52, -1, -1], np.int64), "dr3_probable_d": [np.inf, 3.0, np.inf, np.inf],
-        "dr3_loose": np.array([-1, -1, 53, -1], np.int64), "dr3_loose_d": [np.inf, np.inf, 200.0, np.inf],
+        "source_id": np.array([501, 502, 503, 504, 505, 506], np.int64),
+        "ra": [10.0 + shift, 20.0, 30.0 + 200 / 3.6e6, 40.0, 50.0, 60.0],
+        "dec": 0.0, "pmra": [300.0, 0.0, 133.3333, 0.0, 0.0, 0.0], "pmdec": 0.0, "ref_epoch": 2017.5,
+        "dr3_probable": np.array([-1, 52, -1, -1, -1, -1], np.int64), "dr3_probable_d": [np.inf, 3.0, np.inf, np.inf, np.inf, np.inf],
+        "dr3_loose": np.array([-1, -1, 53, -1, -1, -1], np.int64), "dr3_loose_d": [np.inf, np.inf, 200.0, np.inf, np.inf, np.inf],
     })
     asked = []
 
     def tap_sync(url, q, **k):
         asked.append(q)
-        return pd.DataFrame({"source_id": ["501", "503", "503", "504"], "dr3_source_id": ["51", "53", "63", "54"],
-                             "magnitude_difference": ["0.02", "0.1", "0.05", "0.0"],
-                             "dr3_ra": ["10.0", "30.0", "30.0", str(40.0 + 400 / 3.6e6)], "dr3_dec": "0.0"})
+        return pd.DataFrame({"source_id": ["501", "503", "503", "504", "505"], "dr3_source_id": ["51", "53", "63", "54", "55"],
+                             "magnitude_difference": ["0.02", "0.1", "0.05", "0.0", ""],
+                             "dr3_ra": ["10.0", "30.0", "30.0", str(40.0 + 400 / 3.6e6), "50.0"], "dr3_dec": "0.0"})
 
     monkeypatch.setattr(gaia, "tap_sync", tap_sync)
-    out = gaia.remeasure_acc(acc).set_index("source_id")
-    assert len(asked) == 1 and "502" not in asked[0] and "gaiadr3.gaia_source" in asked[0]
+    out = gaia.remeasure(acc, np.array([True] * 5 + [False])).set_index("source_id")
+    assert len(asked) == 1 and "502" not in asked[0] and "506" not in asked[0] and "gaiadr3.gaia_source" in asked[0]
     assert out.loc[501, "dr3_loose"] == 51 and out.loc[501, "dr3_loose_d"] < 1.0
     # (503's two neighbours at the same place: the first; 504's is 400 mas away)
     assert out.loc[503, "dr3_loose"] == 53 and out.loc[504, "dr3_loose"] == -1 and out.loc[502, "dr3_probable"] == 52
-    assert gaia.resolve_dr3(out.reset_index()).tolist() == [51, 52, 53, -1]
+    # 505's neighbour has no magnitude (DR3 gave it none), but it is at its position
+    assert out.loc[505, "dr3_loose"] == 55
+    assert gaia.resolve_dr3(out.reset_index()).tolist() == [51, 52, 53, -1, 55, -1]
 
 
 def test_catalogue_stars_take_dr4_values_where_more_precise():

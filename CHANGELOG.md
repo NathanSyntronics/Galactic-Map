@@ -2,6 +2,14 @@
 
 Every round of changes that goes live raises the version by 0.01 (README, *Versions*).
 
+## 2.03 (2026-12-11)
+
+* Stars whose Gaia DR3 entry has no G magnitude (or one that DR4 measures quite differently) are
+  found under their DR3 numbers in DR4 too: a DR3 and a DR4 source closer together than Gaia can
+  tell two sources apart are one star, whatever their magnitudes. Between 20 and 200 pc such a star
+  was on the map twice (as the catalogue's star and as a DR4 star), and the catalogue's stars among
+  them, nearby brown dwarfs such as 2MASS J0835−0819 too, kept DR3's values.
+
 ## 2.02 (2026-12-11)
 
 * The 20 pc census takes Gaia DR4's values wherever DR4 measures an object more precisely than the

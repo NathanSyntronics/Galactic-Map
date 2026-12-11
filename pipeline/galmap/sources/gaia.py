@@ -518,16 +518,18 @@ def load_field(refresh: bool = False, rel: Release | None = None) -> pd.DataFram
 NEAR_CHUNKS = 256
 NEAR_ACC_CHUNKS = 64
 #: the version of load_near's table: a cached table of an older one is made anew from the cached
-#: rows of the queries (2: the acceleration solutions' DR3 neighbours measured anew, remeasure_acc)
-NEAR_VERSION = 2
+#: rows of the queries (2: the acceleration solutions' DR3 neighbours measured anew; 3: and those of
+#: the sources without a DR3 neighbour, with TIGHT_MAS)
+NEAR_VERSION = 3
 
 
 def load_near(refresh: bool = False) -> pd.DataFrame:
     """Gaia DR4 within about 200 pc (NEAR_WHERE_DR4, NEAR_ACC_WHERE) in DR3's columns: one row per DR4
-    source with its DR3 number (normalise_dr4, with the acceleration solutions' DR3 neighbours
-    measured anew: remeasure_acc; -1: none), each star once (drop_duplicates), with DR4's radial
-    velocity; cached as gaia_dr4_near_v2.parquet (NEAR_VERSION; its two queries' rows as
-    gaia_dr4_near_rows.parquet and gaia_dr4_near_acc_rows.parquet)."""
+    source with its DR3 number (normalise_dr4; -1: none), each star once (drop_duplicates), with
+    DR4's radial velocity. The DR3 neighbours of the acceleration solutions without a probable match
+    and of the sources without any DR3 neighbour are measured anew (remeasure). Cached as
+    gaia_dr4_near_v3.parquet (NEAR_VERSION; its two queries' rows as gaia_dr4_near_rows.parquet and
+    gaia_dr4_near_acc_rows.parquet)."""
     cache = CACHE_DIR / "gaia"
     out = cache / f"gaia_{DR4.key}_near_v{NEAR_VERSION}.parquet"
     if out.exists() and not refresh:
@@ -539,9 +541,12 @@ def load_near(refresh: bool = False) -> pd.DataFrame:
                             out=cache / f"gaia_{DR4.key}_{name}_rows.parquet", workers=workers)
 
     main = query("near", NEAR_CHUNKS)
-    t = pd.concat([main, remeasure_acc(query("near_acc", NEAR_ACC_CHUNKS), workers)], ignore_index=True)
-    del main
-    near = drop_duplicates(normalise_dr4(t.drop_duplicates("source_id").reset_index(drop=True)))
+    acc = query("near_acc", NEAR_ACC_CHUNKS)
+    t = pd.concat([main, acc], ignore_index=True).drop_duplicates("source_id").reset_index(drop=True)
+    is_acc = (t["source_id"].isin(acc["source_id"]) & ~t["source_id"].isin(main["source_id"])).to_numpy()
+    del main, acc
+    t = remeasure(t, is_acc | (t["dr3_loose"].to_numpy(np.int64) < 0), workers)
+    near = drop_duplicates(normalise_dr4(t))
     near.to_parquet(out, index=False)
     # (the tables of the older versions)
     for old in [cache / f"gaia_{DR4.key}_near.parquet", *cache.glob(f"gaia_{DR4.key}_near_v*.parquet")]:
@@ -665,8 +670,9 @@ def core_dr4(rows: pd.DataFrame, dr3: pd.DataFrame | None = None) -> pd.DataFram
     (normalise_dr4's, with source_id the DR3 number and dr4_source_id the DR4 one); DR3 numbers
     without one are left out. With the DR3 rows (`dr3`, their positions at J2016.0), a number
     without a probable match takes its nearest DR4 neighbour within LOOSE_MAS of about the same
-    brightness that is no other number's counterpart, the distance measured anew (dr3_distance:
-    the archive measures the binaries with an acceleration solution without their proper motion)."""
+    brightness (or within TIGHT_MAS) that is no other number's counterpart, the distance measured
+    anew (dr3_distance: the archive measures the binaries with an acceleration solution without
+    their proper motion)."""
     prob = rows["probable_match"].astype(bool).to_numpy()
     t = _pairs(rows[prob], "angular_distance")
     if dr3 is not None and len(rows):
@@ -677,9 +683,8 @@ def core_dr4(rows: pd.DataFrame, dr3: pd.DataFrame | None = None) -> pd.DataFram
         p = pos.loc[sid3[known]]
         r = rows[known]
         d[known] = dr3_distance(r["ra"], r["dec"], r["pmra"], r["pmdec"], r["ref_epoch"], p["ra"], p["dec"])
-        dg = np.abs(np.nan_to_num(rows["magnitude_difference"].to_numpy(float), nan=np.inf))
         free = ~np.isin(sid3, t["dr3_source_id"].to_numpy(np.int64)) & ~rows["source_id"].isin(t["source_id"]).to_numpy()
-        loose = ~prob & (d <= LOOSE_MAS) & (dg <= LOOSE_DG) & free
+        loose = ~prob & _near_enough(d, rows["magnitude_difference"].to_numpy(float)) & free
         more = _pairs(rows[loose].assign(dr3_d=d[loose]), "dr3_d").drop(columns="dr3_d")
         log.info("Gaia DR4 values of the catalogue stars: %d DR3 sources with a probable DR4 match, %d more with a "
                  "neighbour measured anew", len(t), len(more))
@@ -809,32 +814,46 @@ def _truthy(v: pd.Series) -> np.ndarray:
 #: that DR3 has, most of them close binaries whose position DR4 measures differently
 LOOSE_MAS = 250.0
 LOOSE_DG = 0.5
+#: ... or within this distance (mas) whatever the two magnitudes: Gaia cannot tell two sources this
+#: close apart, and DR3 gives some sources no G magnitude (the archive makes none of their DR4
+#: counterparts a probable match) or one that DR4 measures quite differently
+TIGHT_MAS = 60.0
 #: two entries closer than this (mas) of about the same brightness (|ΔG| at most DUP_DG) and parallax
-#: (within DUP_DPLX of the larger) are one star measured twice: the better measured one is kept
+#: (within DUP_DPLX of the larger), or closer than TIGHT_MAS with about the same parallax, are one
+#: star measured twice: the better measured one is kept
 DUP_MAS = 120.0
 DUP_DG = 0.5
 DUP_DPLX = 0.1
 #: a star of the DR3 selection that no DR4 star of the selection stands for (by its DR3 number) is
 #: the same star as a DR4 star without a DR3 number within this distance (mas, the DR3 position
-#: moved to J2017.5) of about the same brightness and parallax, which then takes its DR3 number;
-#: otherwise it is kept from DR3
+#: moved to J2017.5) of about the same brightness and parallax (or within TIGHT_MAS of about the same
+#: parallax), which then takes its DR3 number; otherwise it is kept from DR3
 COVER_MAS = 250.0
 #: DR4's dr3_neighbourhood measures how far a binary with an acceleration solution is from its DR3
 #: neighbours without the binary's proper motion (gaia_source has none for it: the solution is in
 #: nss_acceleration_astro), off by its motion over 1.5 years, and makes none of them its probable
-#: match (December 2026): these distances are measured anew (remeasure_acc; core_dr4 for the
-#: catalogue stars), the neighbours of ACC_IDS_PER_QUERY sources per query
+#: match (December 2026): these distances are measured anew (remeasure; core_dr4 for the catalogue
+#: stars), the neighbours of ACC_IDS_PER_QUERY sources per query
 ACC_IDS_PER_QUERY = 2000
 
 #: the columns of the archive's rows that reduce_dr4 turns into the DR3 counterpart columns
 _NEIGHBOUR_COLUMNS = ("dr3_source_id", "angular_distance", "magnitude_difference", "probable_match")
 
 
+def _near_enough(d: np.ndarray, dg: np.ndarray) -> np.ndarray:
+    """Whether DR3 neighbours at the distances `d` (mas) with the magnitude differences `dg` may be a
+    DR4 source's counterpart without being its probable match (LOOSE_MAS, LOOSE_DG, TIGHT_MAS)."""
+    d = np.nan_to_num(np.asarray(d, float), nan=np.inf)
+    dg = np.abs(np.nan_to_num(np.asarray(dg, float), nan=np.inf))
+    return ((d <= LOOSE_MAS) & (dg <= LOOSE_DG)) | (d <= TIGHT_MAS)
+
+
 def reduce_dr4(df: pd.DataFrame) -> pd.DataFrame:
     """One row per DR4 source of a DR4 query's rows (which come once per DR3 neighbour), numeric:
     its nearest probable DR3 match (dr3_probable, at dr3_probable_d mas) and its nearest neighbour
-    within LOOSE_MAS of about the same brightness that is no probable match (dr3_loose, at
-    dr3_loose_d mas); -1 (and inf) where there is none. unreliable_astrometry becomes a flag."""
+    within LOOSE_MAS of about the same brightness, or within TIGHT_MAS, that is no probable match
+    (dr3_loose, at dr3_loose_d mas); -1 (and inf) where there is none. unreliable_astrometry becomes
+    a flag."""
     t = _numeric(df.copy())
     t["source_id"] = t["source_id"].astype("int64")
     n = len(t)
@@ -844,7 +863,7 @@ def reduce_dr4(df: pd.DataFrame) -> pd.DataFrame:
     dg = t["magnitude_difference"].to_numpy(float) if "magnitude_difference" in t else np.full(n, np.nan)
     d = np.nan_to_num(dist, nan=np.inf)
     prob = (dr3 >= 0) & probable
-    loose = (dr3 >= 0) & ~probable & (d <= LOOSE_MAS) & (np.abs(np.nan_to_num(dg, nan=np.inf)) <= LOOSE_DG)
+    loose = (dr3 >= 0) & ~probable & _near_enough(d, dg)
     t["dr3_probable"], t["dr3_probable_d"] = np.where(prob, dr3, -1), np.where(prob, d, np.inf)
     t["dr3_loose"], t["dr3_loose_d"] = np.where(loose, dr3, -1), np.where(loose, d, np.inf)
     own = t.drop(columns=[c for c in (*_NEIGHBOUR_COLUMNS, "astrometry_origin") if c in t])
@@ -894,13 +913,13 @@ def dr3_distance(ra, dec, pmra, pmdec, epoch, ra3, dec3) -> np.ndarray:
     return angular_sep_deg(r, d, ra3, dec3) * 3.6e6
 
 
-def remeasure_acc(acc: pd.DataFrame, workers: int = 1) -> pd.DataFrame:
-    """reduce_dr4's rows of an acceleration query, those without a probable DR3 match with their
-    loose DR3 neighbour (dr3_loose, dr3_loose_d) measured anew (ACC_IDS_PER_QUERY): the nearest
-    DR3 neighbour within LOOSE_MAS of about the same brightness, the distance at J2016.0
-    (dr3_distance)."""
-    t = acc.reset_index(drop=True).copy()
-    todo = np.nonzero(t["dr3_probable"].to_numpy(np.int64) < 0)[0] if len(t) else np.array([], np.int64)
+def remeasure(rows: pd.DataFrame, which: np.ndarray, workers: int = 1) -> pd.DataFrame:
+    """reduce_dr4's rows, those of `which` (a mask; none with a probable DR3 match) with their loose
+    DR3 neighbour (dr3_loose, dr3_loose_d) measured anew, ACC_IDS_PER_QUERY sources per query: the
+    nearest DR3 neighbour within LOOSE_MAS of about the same brightness or within TIGHT_MAS, the
+    distance at J2016.0 (dr3_distance)."""
+    t = rows.reset_index(drop=True).copy()
+    todo = np.nonzero(np.asarray(which, bool) & (t["dr3_probable"].to_numpy(np.int64) < 0))[0] if len(t) else np.array([], np.int64)
     if not len(todo):
         return t
     sid = t["source_id"].to_numpy(np.int64)
@@ -913,7 +932,7 @@ def remeasure_acc(acc: pd.DataFrame, workers: int = 1) -> pd.DataFrame:
              f"WHERE n.source_id IN ({','.join(str(int(v)) for v in blocks[i])})")
         frames.append(tap_sync(GAIA_TAP, q, timeout=900, maxrec=MAXREC))
 
-    _run_parts(list(range(len(blocks))), get, workers, None, "Gaia DR4 acceleration solutions' DR3 neighbours", len(blocks))
+    _run_parts(list(range(len(blocks))), get, workers, None, "Gaia DR4 sources' DR3 neighbours", len(blocks))
     n = pd.concat([f for f in frames if len(f)], ignore_index=True) if any(len(f) for f in frames) else pd.DataFrame(
         columns=["source_id", "dr3_source_id", "magnitude_difference", "dr3_ra", "dr3_dec"])
     n4 = pd.to_numeric(n["source_id"]).to_numpy(np.int64)
@@ -921,8 +940,7 @@ def remeasure_acc(acc: pd.DataFrame, workers: int = 1) -> pd.DataFrame:
     p = t.iloc[todo].set_index("source_id").loc[n4]
     d = dr3_distance(p["ra"], p["dec"], p["pmra"], p["pmdec"], p["ref_epoch"],
                      pd.to_numeric(n["dr3_ra"]).to_numpy(float), pd.to_numeric(n["dr3_dec"]).to_numpy(float))
-    dg = np.abs(np.nan_to_num(pd.to_numeric(n["magnitude_difference"], errors="coerce").to_numpy(float), nan=np.inf))
-    ok = (d <= LOOSE_MAS) & (dg <= LOOSE_DG)
+    ok = _near_enough(d, pd.to_numeric(n["magnitude_difference"], errors="coerce").to_numpy(float))
     best = (pd.DataFrame({"source_id": n4[ok], "dr3": n3[ok], "d": d[ok]})
             .sort_values(["source_id", "d"], kind="stable").drop_duplicates("source_id").set_index("source_id"))
     lo, ld = t["dr3_loose"].to_numpy(np.int64).copy(), t["dr3_loose_d"].to_numpy(float).copy()
@@ -932,8 +950,8 @@ def remeasure_acc(acc: pd.DataFrame, workers: int = 1) -> pd.DataFrame:
     lo[hit] = best.loc[sid[hit], "dr3"].to_numpy(np.int64)
     ld[hit] = best.loc[sid[hit], "d"].to_numpy(float)
     t["dr3_loose"], t["dr3_loose_d"] = lo, ld
-    log.info("Gaia DR4: %d acceleration solutions without a probable DR3 match measured anew: %d with a DR3 neighbour "
-             "(before: %d)", len(todo), len(hit), before)
+    log.info("Gaia DR4: %d sources without a probable DR3 match measured anew: %d with a DR3 neighbour (before: %d)",
+             len(todo), len(hit), before)
     return t
 
 
@@ -996,8 +1014,9 @@ def _groups(n: int, a: np.ndarray, b: np.ndarray) -> np.ndarray:
 
 def drop_duplicates(df: pd.DataFrame) -> pd.DataFrame:
     """The DR4 rows without the second entries of stars measured twice (DUP_MAS): of each group of
-    entries closer than that, of about the same brightness and parallax, only the best measured one
-    (the highest parallax over error) stays, taking a DR3 number one of the others had."""
+    entries closer than that, of about the same brightness and parallax (or closer than TIGHT_MAS,
+    of about the same parallax), only the best measured one (the highest parallax over error) stays,
+    taking a DR3 number one of the others had."""
     if len(df) < 2:
         return df
     from scipy.spatial import cKDTree
@@ -1012,7 +1031,9 @@ def drop_duplicates(df: pd.DataFrame) -> pd.DataFrame:
         return df
     a, b = idx[pairs[:, 0]], idx[pairs[:, 1]]
     g, plx = df["phot_g_mean_mag"].to_numpy(float), df["parallax"].to_numpy(float)
-    same = (np.abs(g[a] - g[b]) <= DUP_DG) & (np.abs(plx[a] - plx[b]) <= DUP_DPLX * np.maximum(plx[a], plx[b]))
+    sep = np.degrees(np.linalg.norm(u[a] - u[b], axis=1)) * 3.6e6
+    bright = (np.abs(g[a] - g[b]) <= DUP_DG) | (sep <= TIGHT_MAS)
+    same = bright & (np.abs(plx[a] - plx[b]) <= DUP_DPLX * np.maximum(plx[a], plx[b]))
     a, b = a[same], b[same]
     if not len(a):
         return df
@@ -1063,7 +1084,8 @@ def add_dr3_coverage(dr4: pd.DataFrame, dr3: pd.DataFrame, keep4: np.ndarray, ke
         k = free[j[hit]]
         g4, p4 = dr4["phot_g_mean_mag"].to_numpy(float)[k], dr4["parallax"].to_numpy(float)[k]
         g3, p3 = c["phot_g_mean_mag"].to_numpy(float)[hit], c["parallax"].to_numpy(float)[hit]
-        same = (np.abs(g4 - g3) <= LOOSE_DG) & (np.abs(p4 - p3) <= DUP_DPLX * np.maximum(p4, p3))
+        dmas = np.degrees(d[hit]) * 3.6e6
+        same = ((np.abs(g4 - g3) <= LOOSE_DG) | (dmas <= TIGHT_MAS)) & (np.abs(p4 - p3) <= DUP_DPLX * np.maximum(p4, p3))
         hit, k, d = hit[same], k[same], d[hit][same]
         # each DR4 row takes one DR3 number: the nearest candidate's
         order = np.lexsort((d, k))

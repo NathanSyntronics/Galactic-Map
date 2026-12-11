@@ -256,3 +256,42 @@ second; over the internet, loading the data takes most of the time. A Sun–Bete
   positions; the tables written as Parquet, then read and combined in a new process): reading them
   4.4 GB at most, combining 66 s and 10.6 GB at most (1.36); with each table let go as soon as the
   next one is made (2.0) 59 s and 7.8 GB at most in all, the same rows.
+* The 108 stars inside 20 pc that 2.01 left out (DR4 within about 21 pc downloaded on its own, the
+  census merge run on it alone, SIMBAD and DR3 for each; 11 December 2026): almost all were
+  binaries with an acceleration solution without their DR3 number (DR4's `gaia_source` has no
+  proper motion for them, so the archive measured their distance from their DR3 source without it:
+  25488745411919360 507 mas, BD+16 2708 A 455 mas, all `probable_match` false), i.e. second entries
+  of census stars. Of the DR4 rows within 21 pc, 146 acceleration solutions: 24 with a DR3
+  neighbour before, 131 after measuring anew. The rest: two stars DR4 puts inside 20 pc for the
+  first time with orbit solutions (LP 932-81: DR4 58.39 ± 0.02 mas, DR3 49.66 ± 0.74 with RUWE 28;
+  HD 173195: DR4 50.27 ± 0.02 mas, DR3 without parallax), pairs DR4 resolves (UPM J0151+4652:
+  census 66.1 ± 3.8 mas from the ground, DR4 two stars 0.27″ apart at 52.96 ± 0.41 and
+  52.99 ± 0.64; G 165-61, G 100-50, BD−17 588 BC, HD 115953, Gaia EDR3 6025146733201615616) and one
+  artefact (DR4 3451223174027091968: G 20.4, 160.9 ± 2.3 mas, RUWE 3.3, proper motion 0.95 mas/yr).
+* Acceleration solutions in DR4 with a parallax above 4.9 mas measured better than 11 %: 74,814;
+  faster than 167 mas/yr (whose archive distance exceeds 250 mas): 3,314, within 100 pc 2,393 of
+  10,875. A query for the DR3 neighbours of 2,000 DR4 sources with DR3's positions: 11 s.
+* 2.02 (CI, 11 December 2026): the catalogue stars 2,802,653 with a probable DR4 match and 27,498
+  more by a neighbour measured anew; 2,830,151 of 2,835,080 with a DR4 counterpart (2.01:
+  2,802,651), 2,713,799 of them more precise (2.01: 2,690,415). Within 200 pc 30,220 acceleration
+  solutions without a probable match measured anew, 30,197 with a DR3 neighbour (before 28,147);
+  2,133,633 of 2,177,277 DR4 sources with their DR3 number (2.01: 2,131,583); 103,459 DR3 field
+  stars kept from DR3, none found by position (2.01: 659); field: 496,395 in the catalogue already,
+  1,670,175 added (2.01: 1,671,552). The census: DR4 values for 2,343 objects by their Gaia number,
+  26 by position, 760 adopted parallaxes; 2,599 of 3,581 leaves matched, 973 added. Inside 20 pc
+  53 rows left out (24 precise; 2.01: 139 and 108, 2.00: 34 and 1) and 6 DR4 stars kept: GJ 773.3
+  (HD 189340, F9V binary), Kelu-1 (L2+L3.5; DR4's source-environment solution 53.31 ± 0.18 mas
+  against DR3's 49.05 ± 0.72, ground-based 53.6 ± 2.0), LP 932-81, HD 173195 and the companions of
+  UPM J0151+4652 and Gaia EDR3 6025146733201615616. The build: 13,737,431 stars, within 20 pc
+  3,567, within 100 pc 313,814 (2.01: 315,142), within 200 pc 2,189,789 (2,191,074), 89,261
+  systems, 355 s; the download step 3 min.
+* Stars on the live map twice (`dups202.py`: pairs closer than 2″ whose distances agree within
+  10 %, within 326 ly): 2.01: 314,667 stars, 14,028 pairs, 6,202 with a "Gaia DR4" star, 406 of
+  them with the DR3 number equal to the DR4 one; 2.02: 313,337, 12,684, 4,845 and 275. Of the 2.02
+  pairs of a DR3 and a DR4 star (2,936; the archive's distances): 2,356 farther apart than 250 mas
+  (companions DR4 resolves), 277 at 60–250 mas of about the same brightness, 80 at 60–250 mas of
+  different brightness, 217 closer than 60 mas (203 whose DR3 source has no G magnitude, 14 whose
+  magnitudes differ by more than 0.5: one source twice); of the 1,825 DR4 stars next to stars with
+  a HIP, HD or TYC designation, 1,514 without a DR3 source within 250 mas and 197 the same source
+  as a DR3 one (closer than 60 mas). Within 21 pc the 60 mas rule gives 11 more DR4 sources their
+  DR3 numbers (2MASS J0835−0819, WISE J2141−5118, CD−36 6589 B among them).

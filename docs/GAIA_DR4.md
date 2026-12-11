@@ -29,15 +29,20 @@ stars within 200 pc and the Gaia values of the catalogue stars (before, all from
      nearest probable match of `dr3_neighbourhood` (closer than 60 mas, −0.25 ≤ ΔG ≤ 0.35); a DR3
      source that has split into two DR4 sources goes to the nearer one. A star without a probable
      match takes the DR3 number of a neighbour within 250 mas of about the same brightness
-     (|ΔG| ≤ 0.5) that no other DR4 star has (`resolve_dr3`).
+     (|ΔG| ≤ 0.5), or within 60 mas whatever the magnitudes, that no other DR4 star has
+     (`resolve_dr3`): Gaia cannot tell two sources that close apart, and DR3 gives some sources no
+     G magnitude (the archive makes none of their counterparts a probable match) or one that DR4
+     measures quite differently.
   2. *Stars measured twice.* Of entries closer than 120 mas with about the same brightness and
-     parallax (within 10 %), only the better measured one stays (`drop_duplicates`). DR4's
+     parallax (within 10 %), or closer than 60 mas with about the same parallax, only the better
+     measured one stays (`drop_duplicates`). DR4's
      `gaia_source` lists the sources it found twice only once already (`all_source_astrometry`
      marks them as *duplicated*, with their own number as the duplicate's); this is a safety net.
   3. *No star of DR3 is lost.* A star of the DR3 selection (passing the same selection with its DR3
      values) whose number no DR4 star of the selection has is the same star as a DR4 star without
      a DR3 number within 250 mas of it (its position moved to J2017.5), of about the same brightness
-     and parallax, which then takes its number; otherwise it is kept with its DR3 values
+     and parallax (within 60 mas: of about the same parallax), which then takes its number;
+     otherwise it is kept with its DR3 values
      (`add_dr3_coverage`). So a star that DR4 measures worse, or not at all, stays on the map.
   4. *The core catalogue.* Stars the core catalogue already has (by their DR3 number) are skipped,
      and Gaia rows next to a core star without Gaia astrometry join the core to be merged with it,
@@ -61,17 +66,19 @@ stars within 200 pc and the Gaia values of the catalogue stars (before, all from
   DR4's unreliable astrometry is never taken. A star's DR4 counterpart is the nearest probable
   match of its DR3 number in `dr3_neighbourhood`; a DR4 source that is the probable match of
   several DR3 sources goes to the nearest (`core_dr4`). A DR3 number without a probable match
-  takes its nearest DR4 neighbour within 250 mas of about the same brightness that no other number
-  has, the distance measured at J2016.0 with the DR4 source's proper motion.
+  takes its nearest DR4 neighbour within 250 mas of about the same brightness (or within 60 mas)
+  that no other number has, the distance measured at J2016.0 with the DR4 source's proper motion.
 * **Binaries with an acceleration solution.** DR4's `gaia_source` has no astrometry for them (the
   solution is in `nss_acceleration_astro`), and `dr3_neighbourhood` measures their distance from
   their DR3 neighbours without their proper motion, off by its motion over 1.5 years: none of them
   is a probable match there, and one that moves faster than about 170 mas a year is not even near
   its DR3 source. The pipeline measures these distances anew: for the catalogue stars with DR3's
-  positions (`core_dr4`), within 200 pc by asking for the neighbours' DR3 positions
-  (`remeasure_acc`). (Before 2.02 such a binary within 200 pc had no DR3 number: it was on the map
-  twice, as the catalogue's star and as a DR4 star, and inside 20 pc it was left out as a star the
-  census does not confirm.)
+  positions (`core_dr4`), within 200 pc by asking for the neighbours' DR3 positions (`remeasure`;
+  also for the sources that have no DR3 neighbour of the rules above, for the 60 mas rule, which
+  the table's rows could not apply before 2.03). (Before 2.02 such a binary within 200 pc had no
+  DR3 number, nor, before 2.03, a source whose DR3 counterpart has no G magnitude: it was on the
+  map twice, as the catalogue's star and as a DR4 star, and inside 20 pc it was left out as a star
+  the census does not confirm.)
 * **The Gaia field** reaches from 0 to 200 pc: every DR4 source with a parallax above 4.9 mas and
   measured to better than about 11 % at the archive (`NEAR_WHERE_DR4`, `NEAR_ACC_WHERE`), then the
   same rule as before (five- or six-parameter solution, better than 10 % after the bias and the
@@ -129,7 +136,7 @@ stars within 200 pc and the Gaia values of the catalogue stars (before, all from
 * **Cache files.** `gaia_dr4_precise_main.parquet` and `gaia_dr4_precise_acc.parquet` hold the two
   queries' rows, one per DR4 source (`reduce_dr4`); `gaia_dr4_precise.parquet` the combined table
   the build reads (`combine_dr4`). Within 200 pc likewise `gaia_dr4_near_rows.parquet`,
-  `gaia_dr4_near_acc_rows.parquet` and `gaia_dr4_near_v2.parquet` (`load_near`; the version in
+  `gaia_dr4_near_acc_rows.parquet` and `gaia_dr4_near_v3.parquet` (`load_near`; the version in
   its name, `NEAR_VERSION`, makes an older table anew from the cached rows). The pieces are kept
   in `dr4_<query>_parts` until a query is complete. The DR3 cache stays as it is.
 * **The catalogue stars' values** are asked for by their DR3 numbers, 2,000 to a query (a
@@ -137,8 +144,9 @@ stars within 200 pc and the Gaia values of the catalogue stars (before, all from
   allows, a list of numbers a few seconds): `gaia_dr4_core.parquet` holds the answers and
   `gaia_dr4_core_asked.npy` the numbers asked for, so that a new number costs only its own query;
   the pieces of an unfinished download wait in `dr4_core_parts`.
-* **The acceleration solutions' DR3 neighbours** within 200 pc are asked for by their DR4 numbers,
-  2,000 to a query, with DR3's positions (`remeasure_acc`), when the table within 200 pc is made.
+* **DR3 neighbours measured anew** (the acceleration solutions' without a probable match, and those
+  of the sources without a DR3 neighbour) within 200 pc are asked for by their DR4 numbers, 2,000 to
+  a query, with DR3's positions (`remeasure`), when the table within 200 pc is made.
 * A build with DR4 whose download is not complete yet takes DR3 for that run, for the part that is
   missing (beyond 200 pc, within 200 pc, the catalogue stars), with a warning on the run's page, so
   that the site can always be built. While a build takes DR3 (`GAIA_RELEASE` set to
