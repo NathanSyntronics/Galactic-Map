@@ -2,6 +2,13 @@
 
 Every round of changes that goes live raises the version by 0.01 (README, *Versions*).
 
+## 2.08 (2026-12-11)
+
+* The planets are back on the map: 2.07's planet file carried the Solar System's planet numbers
+  where their orbits belong, and the map then showed no planets at all. Now the planets and the
+  Moon are drawn from DE440 as 2.07 describes, and a planet file of another form no longer takes the
+  planets with it (they then keep their mean orbits).
+
 ## 2.07 (2026-12-11)
 
 * The planets and the Moon are where JPL's ephemeris DE440 puts them (1850 to 2150): JPL's current

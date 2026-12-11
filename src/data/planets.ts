@@ -180,13 +180,15 @@ export function decodePlanets(file: PlanetFile): PlanetCatalogue {
       model: null, shown: { a, e, period },
     };
   });
-  // the Solar System's planets (their secular elements) and the Moon (DE440 only)
-  const solar: SolarContext | null = file.solarSystem ? { meta: file.solarSystem, ephemeris: null } : null;
+  // the Solar System's planets (their secular elements) and the Moon (DE440 only); a block of
+  // another form is left aside (the orbits of the file then serve)
+  const solar: SolarContext | null = solarSystemBlock(file.solarSystem) ? { meta: file.solarSystem, ephemeris: null } : null;
   if (solar) {
     for (const p of planets) {
       if (!(p.flags & PlanetFlag.SOLAR_SYSTEM)) continue;
-      const elements = p.parent === null ? (solar.meta.elements[p.name] ?? null) : null;
-      if (elements || solar.meta.ephemeris?.bodies[p.name]) {
+      const own = p.parent === null ? solar.meta.elements[p.name] : undefined;
+      const elements = Array.isArray(own) && own.length >= 12 ? own : null;
+      if (elements || solar.meta.ephemeris?.bodies?.[p.name]) {
         const file = { a: p.a, e: p.e, P: p.P.clone(), Q: p.Q.clone(), m0: p.m0, period: p.period };
         p.model = { body: p.name, elements, ctx: solar, file };
       }
@@ -197,6 +199,15 @@ export function decodePlanets(file: PlanetFile): PlanetCatalogue {
   });
   for (const p of planets) p.moons.sort((x, y) => planets[x].a - planets[y].a);
   return { hosts, planets, byStar: new Map(hosts.map((h, i) => [h.key, i])), sources: file.sources ?? [], solar };
+}
+
+/** Whether planets.json's `solarSystem` is the block this app reads. */
+function solarSystemBlock(b: unknown): b is SolarSystemMeta {
+  const m = b as SolarSystemMeta | null | undefined;
+  return (
+    !!m && typeof m === 'object' && !!m.elements && typeof m.elements === 'object' && Array.isArray(m.range) && m.range.length === 2 &&
+    Array.isArray(m.eclipticToGalactic) && m.eclipticToGalactic.length === 3 && (m.ephemeris === undefined || (typeof m.ephemeris === 'object' && !!m.ephemeris?.bodies))
+  );
 }
 
 const stateTmp: State = { pos: [0, 0, 0], vel: [0, 0, 0] };

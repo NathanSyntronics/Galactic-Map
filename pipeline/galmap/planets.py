@@ -485,11 +485,11 @@ def _r(x: float, digits: int) -> float | None:
     return None if x is None or not np.isfinite(x) else float(round(x, digits))
 
 
-def write(rows: list[dict], stars: pd.DataFrame, out: Path, solar: dict | None = None) -> dict:
+def write(rows: list[dict], stars: pd.DataFrame, out: Path, solar_system_block: dict | None = None) -> dict:
     hosts: dict[int, dict] = {}
     planets = []
     # the Solar System's planets by name: the parents of the moons
-    solar = {}
+    solar_index: dict[str, int] = {}
     for r in rows:
         k = r["star"]
         if k not in hosts:
@@ -501,13 +501,13 @@ def write(rows: list[dict], stars: pd.DataFrame, out: Path, solar: dict | None =
                         "vel": None if "vx" not in s or int(s["vx"]) == -32768 else [int(s["vx"]), int(s["vy"]), int(s["vz"])],
                         "hz": None if r.get("hz") is None else [_r(v, 5) for v in r["hz"]]}
         h = hosts[k]
-        parent = solar.get(r["parent"]) if r.get("parent") else None
+        parent = solar_index.get(r["parent"]) if r.get("parent") else None
         if r.get("parent") and parent is None:
             continue
         if parent is None:
             h["planets"] += 1
         if r["flags"] & F_SOLAR and not r.get("parent"):
-            solar[r["name"]] = len(planets)
+            solar_index[r["name"]] = len(planets)
         planets.append([
             h["i"], r["name"], r["de"], _r(r["a"], 7), _r(r["e"], 5), _r(r["period"], 6), _r(r["m0"], 6),
             [_r(v, 6) for v in r["P"]], [_r(v, 6) for v in r["Q"]], _r(r["radius"], 3 if r["radius"] >= 0.1 else 6), _r(r["mass"], 3),
@@ -532,7 +532,7 @@ def write(rows: list[dict], stars: pd.DataFrame, out: Path, solar: dict | None =
         # [node path, index, archive name, position, planets, habitable zone (4 edges, AU) or null]
         "hosts": [[h["path"], h["index"], h["name"], h["pos"], h["planets"], h["hz"], h.get("vel")] for h in sorted(hosts.values(), key=lambda h: h["i"])],
         "planets": planets,
-        "sources": [SOURCE_INFO] + ([ephemeris.SOURCE_INFO] if solar and "ephemeris" in solar else []) + [{
+        "sources": [SOURCE_INFO] + ([ephemeris.SOURCE_INFO] if solar_system_block and "ephemeris" in solar_system_block else []) + [{
             "key": "jpl-elements",
             "title": "E. M. Standish, Keplerian Elements for Approximate Positions of the Major Planets (JPL)",
             "url": "https://ssd.jpl.nasa.gov/planets/approx_pos.html",
@@ -542,8 +542,8 @@ def write(rows: list[dict], stars: pd.DataFrame, out: Path, solar: dict | None =
                   "inHabitableZone": sum(1 for p in planets if p[14] & F_HZ),
                   "potentiallyHabitable": sum(1 for p in planets if p[14] & F_HABITABLE)},
     }
-    if solar:
-        meta["solarSystem"] = solar
+    if solar_system_block:
+        meta["solarSystem"] = solar_system_block
     out.mkdir(parents=True, exist_ok=True)
     (out / "planets.json").write_text(json.dumps(meta, ensure_ascii=False, separators=(",", ":"), allow_nan=False), "utf-8")
     log.info("planets.json: %d planets around %d stars, %.0f kB", len(planets), len(hosts), (out / "planets.json").stat().st_size / 1e3)

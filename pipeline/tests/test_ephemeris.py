@@ -6,6 +6,7 @@ import json
 import math
 
 import numpy as np
+import pandas as pd
 import pytest
 
 from galmap import ephemeris, planets
@@ -49,6 +50,22 @@ def test_planets_json_has_the_solar_system_block(tmp_path, monkeypatch):
     # the ecliptic's north pole, galactic (l 96.38 deg, b +29.81 deg)
     assert m @ [0, 0, 1] == pytest.approx([-0.096477, 0.862285, 0.497147], abs=1e-5)
     json.dumps(block)
+
+
+def test_the_written_file_carries_the_block(tmp_path, monkeypatch):
+    # (planets.json has its own "solarSystem" flag too: the block must reach the file as it is)
+    monkeypatch.setattr(ephemeris, "build", lambda out, refresh=False: {"file": ephemeris.OUT_NAME, "hash": "x", "bodies": {}})
+    block = planets.solar_system(tmp_path)
+    stars = pd.DataFrame({"path": ["r"], "index": [0], "x": [0.0], "y": [0.0], "z": [0.0]})
+    planets.write(planets.solar_rows(0), stars, tmp_path, block)
+    written = json.loads((tmp_path / "planets.json").read_text("utf-8"))
+    assert written["solarSystem"]["elements"]["Mars"] == list(block["elements"]["Mars"])
+    assert written["solarSystem"]["ephemeris"]["file"] == ephemeris.OUT_NAME
+    assert written["solarSystem"]["range"] == list(planets.SECULAR_RANGE)
+    assert "jpl-de440" in [x["key"] for x in written["sources"]]
+    assert written["flags"]["solarSystem"] == planets.F_SOLAR
+    # the Solar System's eight planets, their indices as before
+    assert [p[1] for p in written["planets"]] == [r[0] for r in planets.SOLAR_SYSTEM]
 
 
 def test_without_de440_the_secular_elements_stay(tmp_path, monkeypatch):

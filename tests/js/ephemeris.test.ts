@@ -184,6 +184,16 @@ describe('Solar System models in the planet catalogue', () => {
     solarSystem,
   };
 
+  it('leaves a block of another form aside, the planets on the orbits of the file', () => {
+    // (2.07 published the planets' indices under this key: the planets must stay)
+    const cat = decodePlanets({ ...FILE, solarSystem: { Earth: 0, Moon: 1 } as unknown as SolarSystemMeta });
+    expect(cat.solar).toBeNull();
+    expect(cat.planets.map((p) => p.model)).toEqual([null, null]);
+    expect(planetOffset(cat.planets[0], J2000).length()).toBeGreaterThan(0);
+    updateSolarOrbits(cat, J2000);
+    expect(cat.planets[0].a).toBe(1.00000261);
+  });
+
   it('draws a planet on its orbit of the date, the card keeping the mean one', () => {
     const cat = decodePlanets(FILE);
     const earth = cat.planets[0];
