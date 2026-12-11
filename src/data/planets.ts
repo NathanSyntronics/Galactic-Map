@@ -4,7 +4,20 @@
  * converted here to the world frame of the stars, and the mean anomaly at J2000.
  */
 import { Vector3 } from 'three';
-import { Ephemeris, KM_PER_LY, loadEphemeris, orbitPosition, osculating, secularOrbit, type Orbit, type SolarSystemMeta, type State } from './ephemeris';
+import {
+  Ephemeris,
+  KM_PER_LY,
+  MoonSeries,
+  ttJd,
+  loadEphemeris,
+  loadMoonSeries,
+  orbitPosition,
+  osculating,
+  secularOrbit,
+  type Orbit,
+  type SolarSystemMeta,
+  type State,
+} from './ephemeris';
 import { worldVelocity } from './motion';
 import type { SourceInfo } from './octree';
 
@@ -52,14 +65,24 @@ export interface PlanetFile {
   solarSystem?: SolarSystemMeta;
 }
 
-/** Where a Solar System body's orbit comes from at a date (the card names it). */
-export type OrbitSource = 'de440' | 'secular' | 'elements';
+/**
+ * Where a Solar System body's orbit comes from at a date (the card names it): DE440, Standish's
+ * secular elements, a moon's JPL ephemeris (within its years or continued beyond), mean elements.
+ */
+export type OrbitSource = 'de440' | 'secular' | 'satellite' | 'satellite-beyond' | 'elements';
 
 /** The orbit model of a Solar System planet or the Moon (shared: the ephemeris joins it once loaded). */
 export interface SolarModel {
   body: string;
   /** Standish's secular elements (the planets; the Earth's are the Earth–Moon barycentre's). */
   elements: number[] | null;
+  /** A moon with JPL's satellite ephemeris (MoonSeries). */
+  satellite: boolean;
+  /** A planet's moons of known mass: their share of its system's mass (its centre beside the barycentre). */
+  centre: { name: string; share: number }[];
+  /** (the centre's offset, galactic AU, at centreJd) */
+  centreJd: number;
+  centreAu: [number, number, number];
   ctx: SolarContext;
   /** The orbit of the file (the Moon's beyond DE440's years). */
   file: { a: number; e: number; P: Vector3; Q: Vector3; m0: number; period: number };
@@ -68,6 +91,7 @@ export interface SolarModel {
 export interface SolarContext {
   meta: SolarSystemMeta;
   ephemeris: Ephemeris | null;
+  moons: MoonSeries | null;
 }
 
 /**
@@ -182,15 +206,27 @@ export function decodePlanets(file: PlanetFile): PlanetCatalogue {
   });
   // the Solar System's planets (their secular elements) and the Moon (DE440 only); a block of
   // another form is left aside (the orbits of the file then serve)
-  const solar: SolarContext | null = solarSystemBlock(file.solarSystem) ? { meta: file.solarSystem, ephemeris: null } : null;
+  const solar: SolarContext | null = solarSystemBlock(file.solarSystem) ? { meta: file.solarSystem, ephemeris: null, moons: null } : null;
   if (solar) {
+    const sat = solar.meta.moons;
     for (const p of planets) {
       if (!(p.flags & PlanetFlag.SOLAR_SYSTEM)) continue;
       const own = p.parent === null ? solar.meta.elements[p.name] : undefined;
       const elements = Array.isArray(own) && own.length >= 12 ? own : null;
-      if (elements || solar.meta.ephemeris?.bodies?.[p.name]) {
+      const satellite = p.parent !== null && !!sat?.bodies?.[p.name];
+      if (elements || satellite || solar.meta.ephemeris?.bodies?.[p.name]) {
         const file = { a: p.a, e: p.e, P: p.P.clone(), Q: p.Q.clone(), m0: p.m0, period: p.period };
-        p.model = { body: p.name, elements, ctx: solar, file };
+        // a planet's centre lies beside its system's barycentre (DE440's) by its moons' pull
+        const sys = p.parent === null ? sat?.systemGm?.[p.name] : undefined;
+        const centre = sys
+          ? Object.entries(sat!.bodies)
+              .filter(([, b]) => b.planet === p.name && b.gm)
+              .map(([name, b]) => ({ name, share: b.gm! / sys }))
+          : [];
+        p.model = { body: p.name, elements, satellite, centre, centreJd: Number.NaN, centreAu: [0, 0, 0], ctx: solar, file };
+        // (a moon's card: its sidereal period, from JPL's ephemeris; the mean elements' may be the anomalistic one)
+        const sidereal = satellite ? sat!.bodies[p.name].period : undefined;
+        if (sidereal && sidereal > 0) p.shown = { ...p.shown, period: sidereal };
       }
     }
   }
@@ -206,7 +242,8 @@ function solarSystemBlock(b: unknown): b is SolarSystemMeta {
   const m = b as SolarSystemMeta | null | undefined;
   return (
     !!m && typeof m === 'object' && !!m.elements && typeof m.elements === 'object' && Array.isArray(m.range) && m.range.length === 2 &&
-    Array.isArray(m.eclipticToGalactic) && m.eclipticToGalactic.length === 3 && (m.ephemeris === undefined || (typeof m.ephemeris === 'object' && !!m.ephemeris?.bodies))
+    Array.isArray(m.eclipticToGalactic) && m.eclipticToGalactic.length === 3 && (m.ephemeris === undefined || (typeof m.ephemeris === 'object' && !!m.ephemeris?.bodies)) &&
+    (m.moons === undefined || (typeof m.moons === 'object' && !!m.moons?.bodies))
   );
 }
 
@@ -218,25 +255,64 @@ const posTmp: [number, number, number] = [0, 0, 0];
 export function orbitSource(p: Planet, jd: number): OrbitSource | null {
   const m = p.model;
   if (!m) return null;
+  if (m.satellite && m.ctx.moons) return m.ctx.moons.covers(m.body, jd) ? 'satellite' : 'satellite-beyond';
   if (m.ctx.ephemeris?.covers(m.body, jd)) return 'de440';
   return m.elements ? 'secular' : 'elements';
+}
+
+/** The JPL ephemeris a moon's position comes from (JUP365, SAT441, ...; null: none). */
+export function satelliteSource(p: Planet): string | null {
+  return (p.model?.satellite && p.model.ctx.meta.moons?.bodies[p.model.body]?.source) || null;
 }
 
 /**
  * A model body's offset from its star (its planet: the Moon) at a date, world frame, ly: DE440's
  * where it reaches, else the secular elements' (false: neither, the orbit of the file).
  */
-function modelOffset(m: SolarModel, jd: number, out: Vector3): boolean {
+function modelOffset(m: SolarModel, jdUtc: number, out: Vector3): boolean {
+  // (JPL's ephemerides run on TDB, the clock on UTC)
+  const jd = ttJd(jdUtc);
+  if (m.satellite) {
+    // a moon: JPL's ephemeris, around its planet's centre (the file's mean elements until it is loaded)
+    if (!m.ctx.moons?.orbit(m.body, jd, orbitTmp)) return false;
+    orbitPosition(orbitTmp, posTmp);
+    out.set(posTmp[0] / AU_PER_LY, posTmp[2] / AU_PER_LY, -posTmp[1] / AU_PER_LY);
+    return true;
+  }
   const eph = m.ctx.ephemeris;
   if (eph?.state(m.body, jd, stateTmp)) {
     const r = stateTmp.pos;
     out.set(r[0] / KM_PER_LY, r[2] / KM_PER_LY, -r[1] / KM_PER_LY);
-    return true;
+  } else if (m.elements) {
+    orbitPosition(secularOrbit(m.elements, m.ctx.meta.eclipticToGalactic, m.ctx.meta.range, jd, orbitTmp), posTmp);
+    out.set(posTmp[0] / AU_PER_LY, posTmp[2] / AU_PER_LY, -posTmp[1] / AU_PER_LY);
+  } else {
+    return false;
   }
-  if (!m.elements) return false;
-  orbitPosition(secularOrbit(m.elements, m.ctx.meta.eclipticToGalactic, m.ctx.meta.range, jd, orbitTmp), posTmp);
-  out.set(posTmp[0] / AU_PER_LY, posTmp[2] / AU_PER_LY, -posTmp[1] / AU_PER_LY);
+  // the planet's centre, beside its system's barycentre: minus its moons' share of their offsets
+  const c = planetCentre(m, jd);
+  if (c) out.add(tmpCentre.set(c[0] / AU_PER_LY, c[2] / AU_PER_LY, -c[1] / AU_PER_LY));
   return true;
+}
+const tmpCentre = new Vector3();
+const centreOrbit: Orbit = { a: 0, e: 0, P: [0, 0, 0], Q: [0, 0, 0], M: 0, n: 0 };
+const centrePos: [number, number, number] = [0, 0, 0];
+
+/** A planet's centre relative to its system's barycentre at a date (galactic AU; null: no moons of known mass). */
+function planetCentre(m: SolarModel, jd: number): [number, number, number] | null {
+  const moons = m.ctx.moons;
+  if (!moons || !m.centre.length) return null;
+  if (m.centreJd !== jd) {
+    const c = m.centreAu;
+    c[0] = c[1] = c[2] = 0;
+    for (const k of m.centre) {
+      if (!moons.orbit(k.name, jd, centreOrbit)) continue;
+      orbitPosition(centreOrbit, centrePos);
+      for (let i = 0; i < 3; i++) c[i] -= k.share * centrePos[i];
+    }
+    m.centreJd = jd;
+  }
+  return m.centreAu;
 }
 
 /**
@@ -244,14 +320,18 @@ function modelOffset(m: SolarModel, jd: number, out: Vector3): boolean {
  * their secular elements): what the map draws, the body exactly on it. Their a, e, P, Q, period and
  * m0 change; `shown` keeps the file's.
  */
-export function updateSolarOrbits(cat: PlanetCatalogue, jd: number): void {
+export function updateSolarOrbits(cat: PlanetCatalogue, jdUtc: number): void {
   if (!cat.solar) return;
+  // (JPL's ephemerides run on TDB, the clock on UTC: the orbits are those of the TT date, the mean
+  // anomaly's epoch is the clock's, so that the body lies on its line at the clock's date)
+  const jd = ttJd(jdUtc);
   for (const p of cat.planets) {
     const m = p.model;
     if (!m) continue;
     const eph = m.ctx.ephemeris;
     let o: Orbit;
-    if (eph?.state(m.body, jd, stateTmp)) o = osculating(stateTmp, eph.meta.bodies[m.body].gm, orbitTmp);
+    if (m.satellite && m.ctx.moons?.orbit(m.body, jd, orbitTmp)) o = orbitTmp;
+    else if (!m.satellite && eph?.state(m.body, jd, stateTmp)) o = osculating(stateTmp, eph.meta.bodies[m.body].gm, orbitTmp);
     else if (m.elements) o = secularOrbit(m.elements, m.ctx.meta.eclipticToGalactic, m.ctx.meta.range, jd, orbitTmp);
     else {
       const f = m.file;
@@ -268,15 +348,26 @@ export function updateSolarOrbits(cat: PlanetCatalogue, jd: number): void {
     p.P.set(o.P[0], o.P[2], -o.P[1]);
     p.Q.set(o.Q[0], o.Q[2], -o.Q[1]);
     p.period = (2 * Math.PI) / o.n;
-    p.m0 = o.M - o.n * (jd - J2000);
+    p.m0 = o.M - o.n * (jdUtc - J2000);
   }
 }
 
 /** Loads DE440's series for a catalogue's Solar System (the secular elements serve until then). */
+/**
+ * Loads DE440's series and the moons' pieces for a catalogue's Solar System (the secular and the
+ * mean elements serve until they are there); each on its own, a failure of one is reported.
+ */
 export async function loadSolarEphemeris(cat: PlanetCatalogue, baseUrl: string, fetchFn: typeof fetch = fetch): Promise<void> {
-  const meta = cat.solar?.meta.ephemeris;
-  if (!cat.solar || !meta) return;
-  cat.solar.ephemeris = await loadEphemeris(baseUrl, meta, fetchFn);
+  const solar = cat.solar;
+  if (!solar) return;
+  const eph = solar.meta.ephemeris;
+  const sat = solar.meta.moons;
+  const errors: unknown[] = [];
+  await Promise.all([
+    eph ? loadEphemeris(baseUrl, eph, fetchFn).then((e) => { solar.ephemeris = e; }, (err: unknown) => errors.push(err)) : null,
+    sat ? loadMoonSeries(baseUrl, sat, fetchFn).then((m) => { solar.moons = m; }, (err: unknown) => errors.push(err)) : null,
+  ]);
+  if (errors.length) throw errors[0];
 }
 
 /** Moves the planet hosts to `dt` years after the epoch (in place: everything keeps the same vectors). */

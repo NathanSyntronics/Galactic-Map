@@ -57,7 +57,7 @@ push, see *Deployment*).
   TESS stars, come from the NASA Exoplanet Archive) and the eight of the Solar System (where JPL's
   ephemeris DE440 puts them), on their measured
   orbits at their positions for today (or running faster), drawn larger than they are, like the
-  stars, and the Solar System's 456 known moons (JPL; no exomoon is confirmed yet; the 415 small
+  stars, and the Solar System's 455 known moons (where JPL's satellite ephemerides put them; no exomoon is confirmed yet; the 414 small
   ones of unknown radius only on request, settings *Space*). Close pairs such
   as Alpha Centauri A and B separate ([`docs/PLANETS.md`](docs/PLANETS.md)).
   Below 1 AU distances are written in millions of kilometres. The habitable zone of each planet
@@ -133,7 +133,10 @@ The settings panel (☰) has five tabs (the last one open is remembered in the b
   blue, green with a potentially habitable planet (off; the labels stay as they are); the galaxies
   and the Milky Way model (both on).
 * **Layers:** the data layers and the jump network (below).
-* **Info:** the version, the controls, *About & sources*, the language and resetting the settings.
+* **Info:** the version, the controls, *About the map*, *Sources & licences*, *Where the data come from* (for
+  readers without a background in astronomy: principles, stars, planets and moons, galaxies, spacecraft:
+  their sources, the rules of selection and what the map does where sources disagree; `src/ui/data-guide.ts`),
+  the language and resetting the settings.
 
 ### Shared links
 
@@ -383,7 +386,8 @@ specified in [`docs/ROUTES.md`](docs/ROUTES.md):
 | [NASA Exoplanet Archive](https://exoplanetarchive.ipac.caltech.edu/) (Planetary Systems Composite Parameters, DOI 10.26133/NEA13) | number of known planets per host star; the planets' orbits, radii and masses |
 | [JPL planetary and lunar ephemeris DE440](https://ssd.jpl.nasa.gov/planets/eph_export.html) (Park et al. 2021, AJ 161, 105) | the positions of the Solar System's planets and the Moon from 1850 to 2150 |
 | [JPL approximate planetary elements](https://ssd.jpl.nasa.gov/planets/approx_pos.html) (E. M. Standish) | the planets' mean orbits (cards), and their positions before 1850 and after 2150 |
-| [JPL planetary satellite mean elements](https://ssd.jpl.nasa.gov/sats/elem/) and physical parameters | the moons' orbits and radii |
+| [JPL Horizons](https://ssd.jpl.nasa.gov/horizons/) satellite ephemerides (JUP365, SAT441, URA111, NEP097, MAR099, ...) | the moons' positions (Io, Titan and the others with a known size from 1850 to 2150, the small moons from 1990 to 2060) |
+| [JPL planetary satellite mean elements](https://ssd.jpl.nasa.gov/sats/elem/) and physical parameters | the moons' mean orbits (cards), radii and masses |
 | Kopparapu et al. 2013, ApJ 765, 131 (erratum ApJ 770, 82) | the habitable zones (computed from the stars' temperature and luminosity) |
 | [JPL Horizons](https://ssd.jpl.nasa.gov/horizons/) | the trajectories of Voyager 1 and 2, Pioneer 10 and 11 and New Horizons |
 | [Mamajek's dwarf sequence](https://www.pas.rochester.edu/~emamajek/EEM_dwarf_UBVIJHK_colors_Teff.txt) (Pecaut & Mamajek 2013) | colour → temperature, bolometric corrections |
@@ -574,7 +578,7 @@ neighbours' (`pipeline/galmap/trace.py`).
 
 ### Versions
 
-The version is shown under *Info* in the settings panel and in *About & sources*: 1.00 is the
+The version is shown under *Info* in the settings panel and in *Sources & licences*: 1.00 is the
 first public version, and every round of changes that goes live raises it by 0.01 (1.01, 1.02,
 ...), with an entry in [`CHANGELOG.md`](CHANGELOG.md). package.json holds it in the semver form npm
 needs, the minor number counting the steps (1.0.0 is 1.00, 1.1.0 is 1.01; `src/version.ts`):

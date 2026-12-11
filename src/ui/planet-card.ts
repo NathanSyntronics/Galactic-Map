@@ -1,4 +1,4 @@
-import { orbitSource, PlanetFlag, planetKind, planetName, type Planet, type PlanetCatalogue } from '../data/planets';
+import { orbitSource, PlanetFlag, planetKind, planetName, satelliteSource, type Planet, type PlanetCatalogue } from '../data/planets';
 import { formatKm, formatNumber, getLang, t, type MessageKey } from '../i18n';
 
 /** The Earth's mean radius (km). */
@@ -47,6 +47,9 @@ function positionSource(p: Planet, jd: number): string {
   const src = orbitSource(p, jd);
   if (src === 'de440') return t('positionDe440');
   if (src === 'secular') return t('positionSecular');
+  const eph = satelliteSource(p) ?? 'JPL';
+  if (src === 'satellite') return t('positionSatellite', { source: eph });
+  if (src === 'satellite-beyond') return t('positionSatelliteBeyond', { source: eph });
   // the moons (the Moon beyond DE440's years): JPL's mean elements
   return t('positionMeanElements');
 }

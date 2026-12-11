@@ -155,9 +155,14 @@ def orbit_vectors(pole: np.ndarray, incl: float, node: float, w: float) -> tuple
 def moon_rows(elements: list[dict], radii: dict[str, float], planets: set[str]) -> list[dict]:
     """Rows for planets.json: one per moon of a planet on the map (parent: the planet's name)."""
     rows = []
+    seen = set()
     for m in elements:
         if m["planet"] not in planets or not (m["a_km"] > 0 and m["period"] > 0):
             continue
+        # (the table lists Puck twice, with two element sets: one moon)
+        if (m["planet"], m["name"]) in seen:
+            continue
+        seen.add((m["planet"], m["name"]))
         pole = reference_pole(m)
         if pole is None:
             continue

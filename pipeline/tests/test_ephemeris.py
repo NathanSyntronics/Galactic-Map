@@ -41,7 +41,15 @@ def test_series_reproduce_the_motion_and_read_back(tmp_path, monkeypatch):
             assert np.linalg.norm(ephemeris.evaluate(meta, data, name, jd) - want) < tol
 
 
+def _no_moons(monkeypatch):
+    def fail(out, refresh=False):
+        raise OSError("no Horizons in the tests")
+
+    monkeypatch.setattr(planets.satellites, "build", fail)
+
+
 def test_planets_json_has_the_solar_system_block(tmp_path, monkeypatch):
+    _no_moons(monkeypatch)
     monkeypatch.setattr(ephemeris, "build", lambda out, refresh=False: {"file": ephemeris.OUT_NAME, "bodies": {}})
     block = planets.solar_system(tmp_path)
     assert set(block["elements"]) == set(planets.SECULAR) and len(block["elements"]["Jupiter"]) == 16
@@ -55,6 +63,7 @@ def test_planets_json_has_the_solar_system_block(tmp_path, monkeypatch):
 def test_the_written_file_carries_the_block(tmp_path, monkeypatch):
     # (planets.json has its own "solarSystem" flag too: the block must reach the file as it is)
     monkeypatch.setattr(ephemeris, "build", lambda out, refresh=False: {"file": ephemeris.OUT_NAME, "hash": "x", "bodies": {}})
+    monkeypatch.setattr(planets.satellites, "build", lambda out, refresh=False: {"file": "moons_ephem.bin", "bodies": {}})
     block = planets.solar_system(tmp_path)
     stars = pd.DataFrame({"path": ["r"], "index": [0], "x": [0.0], "y": [0.0], "z": [0.0]})
     planets.write(planets.solar_rows(0), stars, tmp_path, block)
@@ -63,6 +72,8 @@ def test_the_written_file_carries_the_block(tmp_path, monkeypatch):
     assert written["solarSystem"]["ephemeris"]["file"] == ephemeris.OUT_NAME
     assert written["solarSystem"]["range"] == list(planets.SECULAR_RANGE)
     assert "jpl-de440" in [x["key"] for x in written["sources"]]
+    assert written["solarSystem"]["moons"]["file"] == "moons_ephem.bin"
+    assert "jpl-horizons-satellites" in [x["key"] for x in written["sources"]]
     assert written["flags"]["solarSystem"] == planets.F_SOLAR
     # the Solar System's eight planets, their indices as before
     assert [p[1] for p in written["planets"]] == [r[0] for r in planets.SOLAR_SYSTEM]
@@ -73,5 +84,6 @@ def test_without_de440_the_secular_elements_stay(tmp_path, monkeypatch):
         raise OSError("NAIF does not answer")
 
     monkeypatch.setattr(ephemeris, "build", fail)
+    _no_moons(monkeypatch)
     block = planets.solar_system(tmp_path)
-    assert "ephemeris" not in block and block["elements"]
+    assert "ephemeris" not in block and "moons" not in block and block["elements"]

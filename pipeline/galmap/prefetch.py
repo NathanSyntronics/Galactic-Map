@@ -20,7 +20,7 @@ log = logging.getLogger(__name__)
 
 
 def steps() -> list[tuple[str, Callable[[], object]]]:
-    from . import binaries, ephemeris, galaxies, moons, nedd, planets, probes
+    from . import binaries, ephemeris, galaxies, moons, nedd, planets, probes, satellites
     from .sources import athyg, census20, gaia, gcns, hyg, iau, simbad, wikidata
 
     def gaia_core(rel=None) -> None:
@@ -54,6 +54,8 @@ def steps() -> list[tuple[str, Callable[[], object]]]:
         ("NASA Exoplanet Archive", planets.load),
         ("Moons (JPL)", moons.load),
         ("Planetary ephemeris DE440 (JPL / NAIF)", ephemeris.load),
+        # (some 450 moons the first time, about half an hour; then from the cache)
+        ("Moons' ephemerides (JPL Horizons)", satellites.load),
         ("Cosmicflows-4", galaxies.load_cf4),
         ("UNGC", galaxies.load_ungc),
         ("LVDB", galaxies.load_lvdb),

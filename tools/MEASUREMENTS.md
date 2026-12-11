@@ -364,3 +364,32 @@ second; over the internet, loading the data takes most of the time. A Sun–Bete
   Uranus' moons already at 2000). One precessing ellipse fitted to Horizons over 1950–2050 leaves
   median residuals of Io 0.33°, Europa 0.84°, Titan 0.03°, Iapetus 0.16°, Phobos 1.5°, Triton
   2.4°, Miranda 3.1°, Hyperion 8°, Mimas 30°.
+* 2.07/2.08 live (11 December 2026): 2.07 published the Solar System's planet indices under
+  `solarSystem` (a shadowed parameter in planets.write), and the app showed no planets ("planets
+  unavailable"); 2.08 fixed it: cards of Mars and the Moon "Position: JPL-Ephemeride DE440".
+* 2.10, the moons from JPL's satellite ephemerides (local fit of Horizons' positions, 11 December
+  2026, 4 processes, 344 s): 454 moons (Puck once), 19,749 pieces, `moons_ephem.bin` 1,006 kB. The
+  40 moons with a known radius 5,659 pieces: Io, Europa, Callisto, Titan, Triton, Dione, Rhea,
+  Amalthea, Thebe and Galatea one piece over 300 years, Pan one over its 100 (largest error 0.07 % of a for Io, 0.25 % Europa,
+  0.11 % Titan, 0.17 % Triton); Helene 971 pieces, Naiad 855, Larissa 561, Hyperion 538 (at 2 %, its
+  largest error 1.98 %), Prometheus 478, Phoebe 467, Himalia 451 (at 1 %), Pandora 367, Mimas 49,
+  Titania 14 and Oberon 13 (largest errors 0.37 and 0.38 %: they pull each other about every 12
+  days), Ganymede 13. Largest errors above 0.4 %: Hyperion 1.98 %, Pandora 1.92 %, Himalia 1.00 %,
+  Prometheus 0.58 %, Epimetheus 0.50 %. The 414 small moons 14,090 pieces (median 29, at most 109,
+  Polydeuces), largest errors at most 3.0 % (median 2.9 %). The ephemerides (Horizons' "source"):
+  SAT482 128 moons, JUP347 89, SAT457 79, SAT456 42, URA184 29, SAT459 18, JUP349 14, SAT441 14,
+  SAT415 10 (Saturn's small inner moons: 1950–2050), NEP098 9, JUP365 8, NEP104 7, JUP348 4, MAR099
+  2, SAT480 1. Downloads: 455 Horizons requests, about 40 min with resets by Horizons, 190 MB cached.
+* Before 2.10 the fit started from the table's period as the mean longitude's rate and from μ
+  derived from it: the table's period is the anomalistic one for some moons (Europa 3.525 d, Io
+  1.7627 d instead of 3.5512 and 1.7691), and the osculating elements of that μ swing with the moon;
+  Europa then needed 726 pieces at 2.4 %, now one at 0.25 %. Uranus' moons and Triton are retrograde
+  about their reference poles (inclination 179.9° and 157°): fitted about the opposite pole,
+  Puck and Triton one piece each.
+* 2.10 browser check (local data, the live star map): Io drawn 196 km from Horizons' position
+  relative to Jupiter's centre (of 423,433 km), Titan 437 km (of 1,222,835 km); Jupiter's centre
+  0.5 km from Horizons' (105 km beside the system's barycentre), Saturn's 2.2 km (301 km beside it).
+  Cards "Position: JPL-Ephemeride JUP365" (Io), "SAT441" (Titan), "NEP098" (Triton), periods 1.77,
+  15.9 and 5.88 days (sidereal, from the pieces: Io 1.769138, Europa 3.551181); centred and followed
+  at a day per second 0.00 px off the centre. Without the clock's UTC turned into TT (69.184 s) Io
+  would be about 1,200 km behind.

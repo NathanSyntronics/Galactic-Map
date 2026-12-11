@@ -67,6 +67,16 @@ function writeTab(tab: PanelTab): void {
   }
 }
 
+/** The sections of "Where the data come from" (their texts: ui/data-guide, loaded when opened). */
+export type GuideSectionKey = 'principles' | 'stars' | 'planets' | 'galaxies' | 'probes';
+const GUIDE_BUTTONS: [GuideSectionKey, MessageKey][] = [
+  ['principles', 'guidePrinciples'],
+  ['stars', 'guideStars'],
+  ['planets', 'guidePlanets'],
+  ['galaxies', 'guideGalaxies'],
+  ['probes', 'guideProbes'],
+];
+
 /** Settings side panel with tabs. Rebuilt on language change. */
 export class SettingsPanel {
   /** The tab shown. */
@@ -77,6 +87,9 @@ export class SettingsPanel {
   onGoTo: (where: 'earth' | 'sun' | 'galaxy') => void = () => {};
   onHelp: () => void = () => {};
   onAbout: () => void = () => {};
+  onSources: () => void = () => {};
+  /** A section of "Where the data come from" (ui/data-guide). */
+  onGuide: (section: GuideSectionKey) => void = () => {};
   onManageAttributes: () => void = () => {};
   /** The data layer controls; rebuilt when the chosen attributes or the attribute list change. */
   private readonly layers = el('div', 'layers');
@@ -444,7 +457,7 @@ export class SettingsPanel {
       ),
     );
     stars.appendChild(el('p', 'hint', t('qualityHint')));
-    // --- Info: the version, the controls, about and sources, reset
+    // --- Info: the version, the controls, about the map, where the data come from, sources, reset
     const info = page('info');
     info.appendChild(el('h3', '', t('appTitle')));
     info.appendChild(el('p', 'panel-version', t('versionN', { v: VERSION })));
@@ -453,8 +466,19 @@ export class SettingsPanel {
     help.addEventListener('click', () => this.onHelp());
     const about = el('button', 'btn', t('about'));
     about.addEventListener('click', () => this.onAbout());
-    infoButtons.append(help, about);
+    const sources = el('button', 'btn', t('sourcesLicences'));
+    sources.addEventListener('click', () => this.onSources());
+    infoButtons.append(help, about, sources);
     info.appendChild(infoButtons);
+    info.appendChild(el('h3', '', t('dataOrigin')));
+    info.appendChild(el('p', 'hint', t('dataOriginHint')));
+    const guide = el('div', 'panel-footer');
+    for (const [key, label] of GUIDE_BUTTONS) {
+      const b = el('button', 'btn', t(label));
+      b.addEventListener('click', () => this.onGuide(key));
+      guide.appendChild(b);
+    }
+    info.appendChild(guide);
     info.appendChild(el('h3', '', t('settings')));
     info.appendChild(
       this.select<'en' | 'de'>(

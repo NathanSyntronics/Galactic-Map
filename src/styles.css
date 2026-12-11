@@ -614,6 +614,16 @@ select {
   margin-bottom: 10px;
 }
 
+.dialog-body h4 {
+  font-size: 14px;
+  margin: 14px 0 4px;
+  color: var(--accent);
+}
+
+.guide-nav {
+  padding: 4px 0 6px;
+}
+
 .cite {
   color: var(--text-dim);
   font-size: 12px;

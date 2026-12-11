@@ -1,5 +1,18 @@
 import { describe, expect, it } from 'vitest';
-import { Ephemeris, orbitPosition, osculating, secularOrbit, type EphemerisMeta, type Orbit, type SolarSystemMeta, type State } from '../../src/data/ephemeris';
+import { readFileSync } from 'node:fs';
+import {
+  Ephemeris,
+  MoonSeries,
+  orbitPosition,
+  ttJd,
+  osculating,
+  secularOrbit,
+  type EphemerisMeta,
+  type MoonSeriesMeta,
+  type Orbit,
+  type SolarSystemMeta,
+  type State,
+} from '../../src/data/ephemeris';
 import {
   AU_PER_LY,
   J2000,
@@ -8,6 +21,7 @@ import {
   orbitPoint,
   orbitSource,
   planetAnomaly,
+  satelliteSource,
   planetOffset,
   updateSolarOrbits,
   type PlanetFile,
@@ -242,14 +256,112 @@ describe('Solar System models in the planet catalogue', () => {
         expect(pos.distanceTo(orbitPoint(p, planetAnomaly(p, jd))) * AU_PER_LY * KM_PER_AU).toBeLessThan(1);
       }
     }
-    updateSolarOrbits(cat, J2000);
+    // (the clock's UTC date whose TT is J2000: 64.184 s earlier)
+    const utc = J2000 - 64.184 / 86400;
+    updateSolarOrbits(cat, utc);
     // the Earth: the barycentre less 1.23 % of the Moon's offset (world frame: galactic y is -z)
-    const pos = planetOffset(earth, J2000).multiplyScalar(AU_PER_LY * KM_PER_AU);
+    const pos = planetOffset(earth, utc).multiplyScalar(AU_PER_LY * KM_PER_AU);
     expect(pos.x).toBeCloseTo(KM_PER_AU, -1);
     expect(pos.z).toBeCloseTo(0.0123 * 384400, -1);
     // beyond the series: the Moon back on the orbit of the file
     updateSolarOrbits(cat, J2000 + 60);
     expect(moon.a).toBe(0.00257);
     expect(moon.period).toBe(27.32);
+  });
+});
+
+describe("the moons' JPL ephemerides", () => {
+  // written by pipeline/tests/make_moon_fixture.py: positions as galmap.satellites computes them
+  const fx = JSON.parse(readFileSync(new URL('./fixtures/moon-series.json', import.meta.url), 'utf-8')) as {
+    meta: MoonSeriesMeta;
+    data: string;
+    checks: { name: string; jd: number; pos: [number, number, number]; inside: boolean }[];
+  };
+  const bytes = Uint8Array.from(Buffer.from(fx.data, 'base64'));
+  const series = MoonSeries.fromBuffer(fx.meta, bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
+  const o: Orbit = { a: 0, e: 0, P: [0, 0, 0], Q: [0, 0, 0], M: 0, n: 0 };
+
+  it('puts each moon where the pipeline does, inside its pieces and beyond them', () => {
+    for (const c of fx.checks) {
+      expect(series.orbit(c.name, c.jd, o)).toBe(true);
+      const r = orbitPosition(o, [0, 0, 0]);
+      const d = Math.hypot(r[0] - c.pos[0], r[1] - c.pos[1], r[2] - c.pos[2]);
+      expect(d * 149_597_870.7).toBeLessThan(0.01);
+      expect(series.covers(c.name, c.jd)).toBe(c.inside);
+    }
+    expect(series.orbit('Nobody', 2451545, o)).toBe(false);
+  });
+
+  it('refuses a file of another build', () => {
+    expect(() => MoonSeries.fromBuffer(fx.meta, new ArrayBuffer(8))).toThrow(/bytes/);
+  });
+
+  it('draws a moon on its piece and its planet beside the barycentre', () => {
+    const meta: MoonSeriesMeta = { ...fx.meta, bodies: { ...fx.meta.bodies, Europa: { ...fx.meta.bodies.Europa, gm: 3202.7 } } };
+    const file: PlanetFile = {
+      format: 'galmap-planets',
+      version: 1,
+      epoch: J2000,
+      methods: ['Solar System'],
+      hosts: [['r', 0, 'Sun', [0, 0, 0], 1]],
+      planets: [
+        [0, 'Jupiter', null, 5.2, 0.048, 4332.6, 0, [1, 0, 0], [0, 1, 0], 11.2, 317.8, null, 0, null, PlanetFlag.SOLAR_SYSTEM, 1.3],
+        [0, 'Europa', null, 0.0045, 0.009, 3.55, 0, [1, 0, 0], [0, 1, 0], 0.245, null, null, 0, null, PlanetFlag.SOLAR_SYSTEM | PlanetFlag.MOON, 0.47, 0],
+      ],
+      sources: [],
+      solarSystem: {
+        elements: {
+          Jupiter: [5.20248019, 0.0485359, 1.29861416, 34.33479152, 14.27495244, 100.29282654,
+            -0.00002864, 0.00018026, -0.00322699, 3034.90371757, 0.18199196, 0.13024619, -0.00012452, 0.0606406, -0.35635438, 38.35125],
+        },
+        range: [-50, 10],
+        eclipticToGalactic: [[1, 0, 0], [0, 1, 0], [0, 0, 1]],
+        moons: meta,
+      },
+    };
+    const cat = decodePlanets(file);
+    const [jupiter, europa] = cat.planets;
+    expect(europa.model?.satellite).toBe(true);
+    // until the pieces are loaded: the mean elements of the file, Jupiter at its barycentre
+    expect(orbitSource(europa, 2451200)).toBe('elements');
+    const bary = planetOffset(jupiter, 2451200).clone();
+    cat.solar!.moons = MoonSeries.fromBuffer(meta, bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
+    expect(orbitSource(europa, 2451200)).toBe('satellite');
+    expect(orbitSource(europa, 2460000)).toBe('satellite-beyond');
+    expect(satelliteSource(europa)).toBe('TEST');
+    for (const jd of [2451100.25, 2451600.5]) {
+      updateSolarOrbits(cat, jd);
+      const pos = planetOffset(europa, jd);
+      expect(pos.distanceTo(orbitPoint(europa, planetAnomaly(europa, jd))) * AU_PER_LY * 149_597_870.7).toBeLessThan(0.01);
+    }
+    // Jupiter's centre: its barycentre less Europa's share (GM 3202.7 of 126712764.1) of Europa's offset
+    const jd = 2451200;
+    const centre = planetOffset(jupiter, jd);
+    const moon = planetOffset(europa, jd);
+    const share = 3202.7 / 126712764.1;
+    expect(centre.clone().sub(bary).add(moon.clone().multiplyScalar(share)).length() * AU_PER_LY * 149_597_870.7).toBeLessThan(0.01);
+    expect(centre.distanceTo(bary) * AU_PER_LY * 149_597_870.7).toBeGreaterThan(10);
+  });
+});
+
+describe('the clock and the ephemerides', () => {
+  const seconds = (jd: number) => (ttJd(jd) - jd) * 86400;
+
+  it('turns the UTC of the clock into TT: 32.184 s and the leap seconds', () => {
+    // (a Julian date resolves about 40 µs) since 2017: 37 leap seconds
+    expect(seconds(2461386.5)).toBeCloseTo(69.184, 3);
+    expect(seconds(2457754.5)).toBeCloseTo(69.184, 3);
+    // 2016: 36; mid-1990: 25; 1972-01-01: 10
+    expect(seconds(2457753.5)).toBeCloseTo(68.184, 3);
+    expect(seconds(2448050.5)).toBeCloseTo(57.184, 3);
+    expect(seconds(2441317.5)).toBeCloseTo(42.184, 3);
+  });
+
+  it('takes TT − UT of Espenak and Meeus before 1972, continuous into the leap seconds', () => {
+    expect(seconds(2441317.5 - 1)).toBeCloseTo(42.184, 0);
+    // 1900: −2.8 s; 1850: about 7 s
+    expect(seconds(2415020.5)).toBeCloseTo(-2.79, 1);
+    expect(seconds(2396758.5)).toBeGreaterThan(5);
+    expect(seconds(2396758.5)).toBeLessThan(9);
   });
 });

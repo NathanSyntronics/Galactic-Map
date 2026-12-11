@@ -88,7 +88,12 @@ DE440 to 10 km (the Moon, geocentric, to 1 km) at points between the nodes; the 
 float64, the others as float32 (km).
 
 * The planets are heliocentric. For Mars to Neptune DE440 gives the centre of mass of the planet
-  and its moons; the planet itself lies beside it, by much less than its radius.
+  and its moons; the planet itself lies beside it, by much less than its radius (*Moons*).
+* **Time:** JPL's ephemerides run on TDB, the map's clock on UTC. Positions are computed for the
+  clock's date in Terrestrial Time (TDB is within 2 ms of it): UTC plus 32.184 s and the leap
+  seconds since 1972 (69.184 s since 2017; none later is known), before 1972 TT − UT after Espenak &
+  Meeus (NASA's *Five Millennium Canon*). The mean anomaly of a drawn orbit keeps the clock's date,
+  so the body stays on its line.
 * The Earth is stored as the Earth–Moon barycentre; the app subtracts the Moon's share
   (GM_Moon / (GM_Earth + GM_Moon) of the geocentric Moon).
 * **The orbit drawn** is the osculating orbit of the date: from the body's position and velocity,
@@ -100,7 +105,7 @@ float64, the others as float32 (km).
   Earth–Moon barycentre); beyond those years the orbits of their ends, the planets going on along
   them. The Moon outside DE440's years: JPL's mean elements, like the other moons.
 * The card names where the position at the date drawn comes from: *JPL ephemeris DE440*, *JPL
-  approximate orbits (Standish)* or *JPL mean orbital elements*.
+  approximate orbits (Standish)*, a moon's JPL ephemeris (*Moons*) or *JPL mean orbital elements*.
 * `planets.json` carries this in `solarSystem`: `elements` (Standish's, per planet: a, e, I, L, ϖ, Ω,
   their rates per century, then b, c, s, f), `range` (the centuries they are fitted to),
   `eclipticToGalactic`, and `ephemeris` (the file, its years, the layout of each body's series:
@@ -148,15 +153,49 @@ others grey); a tap prefers the rimmed and coloured stars over the others nearby
 ### Moons (`pipeline/galmap/moons.py`)
 
 No exomoon is confirmed (Kepler-1625 b I and Kepler-1708 b I are disputed candidates). The Solar
-System's planets have 456 known moons (Earth 1, Mars 2, Jupiter 115, Saturn 292, Uranus 30, Neptune
+System's planets have 455 known moons (Earth 1, Mars 2, Jupiter 115, Saturn 292, Uranus 29, Neptune
 16; Pluto's 5 are left out with Pluto): JPL's planetary satellite mean elements
 (ssd.jpl.nasa.gov/sats/elem) give a, e, ω, M, i and the node at an epoch, relative to the ecliptic,
 the planet's equator (its IAU pole) or the moon's local Laplace plane (its pole given); the node is
 counted from that plane's ascending node on the ICRF equator. They become P and Q (galactic) and a
 mean anomaly at J2000 like the planets' (no apsidal or nodal precession). Mean elements are not
-meant for ephemerides (JPL): the moons' orbits are right in size, shape and tilt, their positions on
-them only approximate (except the Moon's, *Ephemeris*). Mean radii from JPL's
+meant for ephemerides (JPL): they give the cards' semi-major axis, eccentricity and period, and the
+orbits only where JPL's ephemerides are missing. Mean radii and GM from JPL's
 physical parameters (41 of the moons on the map); the others a few km (flag 1, radius estimated).
+
+**Positions** (`pipeline/galmap/satellites.py`): the moons are drawn where JPL's satellite
+ephemerides put them (JUP365, SAT441, URA111, NEP097, MAR099 and those of the small moons), through
+JPL Horizons: each moon's position and velocity relative to its planet's centre (ICRF) at steady
+steps, a fraction of its orbit between 2.5 and 5 days for the moons with a known radius, 5 days for
+the others. They are fitted as pieces of precessing ellipses: a, e, inclination, node, longitude of
+the periapsis and mean longitude about the piece's middle, the node and the periapsis turning at
+steady rates, the mean longitude with a steady acceleration, relative to the moon's reference plane
+of the mean elements (the plane its orbit precesses about), or about its opposite pole where the
+moon goes round the other way (near an inclination of 180°, as near 0°, the node and the periapsis
+are ill-defined: Uranus' moons about its IAU north pole, Triton). A moon's years are halved until
+every piece reproduces JPL's positions to 0.2 % of the semi-major axis (the moons with a known
+radius; one that would need more than 1,000 pieces at a looser 1, 2 or 5 %: Hyperion, which Titan
+pulls about), 3 % for the small moons, whose orbits rest on few observations. At 0.2 % a piece
+within twice that whose halves do no better than nine tenths of its error stays whole: what remains
+is a pull faster than any piece could follow (Titania and Oberon pull each other about every 12
+days). No piece is shorter than 20 steps: Saturn's small moons Pandora, Prometheus and Epimetheus,
+which their neighbours pull about within weeks (Janus and Epimetheus swap orbits every four years),
+keep larger errors at their shortest pieces. The moons with a known radius cover
+DE440's years (1850–2150), the small ones 1990–2060, each within the years its ephemeris covers
+(some small inner moons' only a few decades); beyond them a moon goes on along its first or last
+piece, its mean longitude at the rate of the piece's end. The fits start from the trends of the
+osculating elements over the piece (with the planet system's GM of DE440); the period of JPL's table
+is the anomalistic one for some moons (Europa's 3.525 days, not the 3.551 of its revolution) and
+serves only to unwrap the angles. `moons_ephem.bin` holds per piece its bounds and mean motion
+(float64) and the other nine numbers (float32); `planets.json`'s `solarSystem.moons` the layout per
+moon (planet, NAIF id, ephemeris, pieces, the reference plane's axes, GM where known) and the planets'
+system GM. Without Horizons the moons keep their mean elements.
+
+A planet with large moons is drawn at its own centre: DE440 gives Mars to Neptune as their systems'
+barycentres, and each planet lies beside its barycentre by minus the sum of its moons' offsets times
+their share of the system's GM (Saturn by Titan's pull, Jupiter by the Galilean moons'). The moons are
+drawn around the planet's centre, as JPL gives them. The card names the ephemeris ("Position: JPL
+ephemeris SAT441"), beyond its years "continued beyond its years".
 
 In `planets.json` a moon is a row of `planets` with flag 512 and its planet's index as a 17th field
 (`parent`); its orbit is around that planet. The app draws a planet's moons in a group at the
@@ -164,7 +203,7 @@ planet, fading in with their orbits' size on screen and once their periapsis lie
 outside the planet's symbol (its share of the view: zoomed out they do not cover it); orbits far
 larger than the view, the outer irregular moons, are left out. Moon orbits are fainter than the
 planets' (30 % instead of 45 %). The planet's symbol keeps its share of the view until its true
-size is larger, like the stars. The moons of unknown radius (415 of 456: most of Jupiter's and
+size is larger, like the stars. The moons of unknown radius (414 of 455: most of Jupiter's and
 Saturn's small outer moons) are drawn only with *Show moons of unknown radius* (settings, *Space*,
 off by default), or the one selected. Labels after the planets (the larger moons first), the card says
 "Moon of Jupiter", the radius in km and the semi-major axis in km; the search finds them ("Titan",
@@ -205,8 +244,8 @@ from A in 2016 (ORB6, Akeson 2021).
 ### Drawing (`src/render/planets.ts`)
 
 * The planet file (0.6 MB) is loaded the first time the visible radius falls below 2 ly, or with
-  the search index; DE440's series (`planets_ephem.bin`) right after it (the secular elements
-  serve until they are there).
+  the search index; DE440's series (`planets_ephem.bin`) and the moons' pieces (`moons_ephem.bin`)
+  right after it (the secular and the mean elements serve until they are there).
 * Systems whose star lies in the visible sphere and whose largest orbit is at least 2 px on screen
   are drawn (the 16 nearest to the camera): each orbit as an ellipse in the planet's colour, fading
   in from 3 to 14 px, each planet as a shaded disk at its position, fading in from 2 to 8 px.

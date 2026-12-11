@@ -49,7 +49,7 @@ const en = {
   recentSearches: 'Recent',
   searchUnavailable: 'The star catalogue could not be loaded. Try again later.',
   help: 'Controls',
-  about: 'About & sources',
+  about: 'About the map',
   close: 'Close',
   distanceFromSun: 'Distance from Sun',
   distanceFromCentre: 'Distance from view centre',
@@ -132,9 +132,21 @@ const en = {
   showPlanets: 'Planets',
   showPlanetsHint: 'Show planets',
   planetDate: 'Positions on {date}',
+  sourcesLicences: 'Sources & licences',
+  sourcesIntro: 'The catalogues and databases the map is built from. How it uses them is explained under “Where the data come from”.',
+  licenceNote: 'The star data contain data derived from HYG / AT-HYG and are published under CC BY-SA 4.0; the code is under the MIT licence.',
+  dataOrigin: 'Where the data come from',
+  dataOriginHint: 'Which sources the map takes its data from, by which rules, and what it does where they disagree.',
+  guidePrinciples: 'Principles',
+  guideStars: 'Stars',
+  guidePlanets: 'Planets & moons',
+  guideGalaxies: 'Galaxies',
+  guideProbes: 'Spacecraft',
   positionDe440: 'Position: JPL ephemeris DE440',
   positionSecular: 'Position: JPL approximate orbits (Standish); DE440 covers 1850–2150',
   positionMeanElements: 'Position: JPL mean orbital elements (approximate)',
+  positionSatellite: 'Position: JPL ephemeris {source}',
+  positionSatelliteBeyond: 'Position: JPL ephemeris {source}, continued beyond its years (approximate)',
   timeNow: 'Now',
   timeNowHint: 'Back to the present date (the speed stays)',
   timePick: 'Choose a date',
@@ -225,7 +237,7 @@ const en = {
 <p>The search knows the stars, the planets and the galaxies. The empty search field lists the last five you picked from the search. A press anywhere beside the open settings only closes them (it selects no star); a click beside a dialog closes the dialog.</p>
 <p>A click on a star's name selects that star; where many stars crowd together, labelled stars are preferred.</p>
 <p>Time: a small clock shows the date the map is drawn for. Its slider sets how fast the time runs, from real time (one second per second) to 100,000 years per second (also under Space in the settings); “Now” goes back to the present date, the calendar button sets a day, and a tap on the date lets you type a year, up to two million years in the past or the future (e.g. −50000). The stars move with their measured velocities in straight lines (the Sun stays in the centre), the planets on their orbits, the spacecraft on their paths; the view follows the star it is centred on. The View tab takes you to the Earth, the Sun or the whole Galaxy.</p>
-<p>The Solar System's planets show their 456 known moons when you zoom in (down to 19,000 km); no moon of another planet is confirmed yet. A star's card has tabs: the basics (a small card), the position and motion, the star's properties, attributes and jump links.</p>
+<p>The Solar System's planets show their 455 known moons when you zoom in (down to 19,000 km); no moon of another planet is confirmed yet. A star's card has tabs: the basics (a small card), the position and motion, the star's properties, attributes and jump links.</p>
 <p>Around stars with planets a green band shows the habitable zone: the region around a star where a rocky planet could have liquid water on its surface (Kopparapu et al. 2013). The stronger band lies between the narrower limits, the fainter one reaches out to the wider limits. A planet counts as potentially habitable when it is in the zone and at most 2.5 Earth radii (or, without a measured radius, 10 Earth masses). Under Space in the settings, a thin rim can mark the stars with known planets on the map: blue, green with a potentially habitable planet. Under Layers, the stars can also be coloured by their planets. The spacecraft Voyager 1 and 2, Pioneer 10 and 11 and New Horizons are shown on their paths out of the Solar System, and the search finds them.</p>
 <p>Filter: the Filter tab in the settings lists the stars around the Sun or the view centre that meet criteria (spectral classes, planets, names, multiple systems, an attribute), nearest first, and marks them on the map with a gold rim; a tap on a row flies to the star, and the list can be exported as CSV.</p>
 <p>Sharing: the share button at the top (beside the search) sends or copies a link to what is on screen: the view, the selected star, planet or galaxy, and the route. The address in the browser always holds that link too.</p>`,
@@ -592,7 +604,7 @@ const de: Record<MessageKey, string> = {
   recentSearches: 'Zuletzt gesucht',
   searchUnavailable: 'Der Sternkatalog konnte nicht geladen werden. Bitte später erneut versuchen.',
   help: 'Steuerung',
-  about: 'Info & Quellen',
+  about: 'Über die Karte',
   close: 'Schließen',
   distanceFromSun: 'Entfernung zur Sonne',
   distanceFromCentre: 'Entfernung zum Blickpunkt',
@@ -675,9 +687,21 @@ const de: Record<MessageKey, string> = {
   showPlanets: 'Planeten',
   showPlanetsHint: 'Planeten zeigen',
   planetDate: 'Positionen am {date}',
+  sourcesLicences: 'Quellen & Lizenzen',
+  sourcesIntro: 'Die Kataloge und Datenbanken, aus denen die Karte gebaut ist. Wie sie sie verwendet, erklärt „Woher die Daten stammen“.',
+  licenceNote: 'Die Sterndaten enthalten aus HYG / AT-HYG abgeleitete Daten und stehen unter CC BY-SA 4.0; der Code steht unter der MIT-Lizenz.',
+  dataOrigin: 'Woher die Daten stammen',
+  dataOriginHint: 'Aus welchen Quellen die Karte ihre Daten nimmt, nach welchen Regeln, und was sie tut, wo Quellen sich widersprechen.',
+  guidePrinciples: 'Grundsätze',
+  guideStars: 'Sterne',
+  guidePlanets: 'Planeten & Monde',
+  guideGalaxies: 'Galaxien',
+  guideProbes: 'Raumsonden',
   positionDe440: 'Position: JPL-Ephemeride DE440',
   positionSecular: 'Position: JPL-Näherungsbahnen (Standish); DE440 reicht von 1850 bis 2150',
   positionMeanElements: 'Position: mittlere Bahnelemente des JPL (Näherung)',
+  positionSatellite: 'Position: JPL-Ephemeride {source}',
+  positionSatelliteBeyond: 'Position: JPL-Ephemeride {source}, über ihren Zeitraum hinaus fortgesetzt (Näherung)',
   timeNow: 'Jetzt',
   timeNowHint: 'Zurück zum heutigen Datum (die Geschwindigkeit bleibt)',
   timePick: 'Datum wählen',
@@ -768,7 +792,7 @@ const de: Record<MessageKey, string> = {
 <p>Die Suche kennt Sterne, Planeten und Galaxien. Das leere Suchfeld zeigt die fünf zuletzt über die Suche gewählten. Ein Druck irgendwo neben die offenen Einstellungen schließt nur diese (es wird kein Stern gewählt); ein Klick neben einen Dialog schließt den Dialog.</p>
 <p>Ein Klick auf den Namen eines Sterns wählt diesen Stern; wo sich viele Sterne drängen, haben beschriftete Sterne Vorrang.</p>
 <p>Zeit: Eine kleine Uhr zeigt das Datum, für das die Karte gezeichnet ist. Ihr Regler stellt ein, wie schnell die Zeit läuft, von Echtzeit (eine Sekunde pro Sekunde) bis 100.000 Jahre pro Sekunde (auch unter „Weltall“ in den Einstellungen); „Jetzt“ springt zurück zum heutigen Datum, der Kalender-Knopf stellt einen Tag ein, und ein Tipp auf das Datum lässt dich ein Jahr eingeben, bis zu zwei Millionen Jahre in der Vergangenheit oder Zukunft (z. B. −50000). Die Sterne bewegen sich mit ihren gemessenen Geschwindigkeiten auf geraden Bahnen (die Sonne bleibt in der Mitte), die Planeten auf ihren Umlaufbahnen, die Raumsonden auf ihren Wegen; die Ansicht folgt dem Stern, auf den sie zentriert ist. Der Reiter „Ansicht“ bringt dich zur Erde, zur Sonne oder zur ganzen Galaxis.</p>
-<p>Die Planeten des Sonnensystems zeigen beim Hineinzoomen (bis 19.000 km) ihre 456 bekannten Monde; ein Mond eines anderen Planeten ist noch nicht bestätigt. Die Karte eines Sterns hat Reiter: das Wichtigste kurz (eine kleine Karte), Position und Bewegung, die Eigenschaften des Sterns, Attribute und Sprungverbindungen.</p>
+<p>Die Planeten des Sonnensystems zeigen beim Hineinzoomen (bis 19.000 km) ihre 455 bekannten Monde; ein Mond eines anderen Planeten ist noch nicht bestätigt. Die Karte eines Sterns hat Reiter: das Wichtigste kurz (eine kleine Karte), Position und Bewegung, die Eigenschaften des Sterns, Attribute und Sprungverbindungen.</p>
 <p>Um Sterne mit Planeten zeigt ein grünes Band die habitable Zone: den Bereich um einen Stern, in dem ein Gesteinsplanet flüssiges Wasser auf seiner Oberfläche haben könnte (Kopparapu et al. 2013). Das kräftigere Band liegt zwischen den engeren Grenzen, das blassere reicht bis zu den weiter gefassten. Als möglicherweise lebensfreundlich gilt ein Planet in der Zone mit höchstens 2,5 Erdradien (oder, ohne gemessenen Radius, 10 Erdmassen). Unter „Weltall“ in den Einstellungen kann ein dünner Rand die Sterne mit bekannten Planeten auf der Karte markieren: blau, grün mit einem möglicherweise lebensfreundlichen Planeten. Unter „Ebenen“ lassen sich die Sterne auch nach ihren Planeten einfärben. Die Raumsonden Voyager 1 und 2, Pioneer 10 und 11 und New Horizons sind auf ihren Bahnen aus dem Sonnensystem zu sehen, und die Suche findet sie.</p>
 <p>Filter: Der Reiter Filter in den Einstellungen listet die Sterne um die Sonne oder die Blickmitte, die Bedingungen erfüllen (Spektralklassen, Planeten, Namen, Mehrfachsysteme, eine Eigenschaft), nach Entfernung und umrandet sie auf der Karte golden; ein Tipp auf eine Zeile fliegt zum Stern, die Liste lässt sich als CSV exportieren.</p>
 <p>Teilen: Der Teilen-Knopf oben (neben der Suche) verschickt oder kopiert einen Link zu dem, was zu sehen ist: Ansicht, ausgewählter Stern, Planet oder Galaxie und Route. Auch die Adresse im Browser enthält immer diesen Link.</p>`,

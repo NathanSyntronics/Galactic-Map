@@ -7,6 +7,67 @@
 
 /** Kilometres per light year. */
 export const KM_PER_LY = 9.4607304725808e12;
+
+/** The Julian dates (UTC) from which TAI − UTC took the value beside them (the leap seconds, 1972–2017). */
+const LEAP_SECONDS: [number, number][] = [
+  [2441317.5, 10], [2441499.5, 11], [2441683.5, 12], [2442048.5, 13], [2442413.5, 14], [2442778.5, 15], [2443144.5, 16],
+  [2443509.5, 17], [2443874.5, 18], [2444239.5, 19], [2444786.5, 20], [2445151.5, 21], [2445516.5, 22], [2446247.5, 23],
+  [2447161.5, 24], [2447892.5, 25], [2448257.5, 26], [2448804.5, 27], [2449169.5, 28], [2449534.5, 29], [2450083.5, 30],
+  [2450630.5, 31], [2451179.5, 32], [2453736.5, 33], [2454832.5, 34], [2456109.5, 35], [2457204.5, 36], [2457754.5, 37],
+];
+
+/**
+ * TT − UT (seconds) before 1972: the polynomials of Espenak & Meeus (NASA, Five Millennium Canon of
+ * Solar Eclipses), from 1800; before, their long-term parabola.
+ */
+function deltaTBefore1972(y: number): number {
+  if (y < 1800) {
+    const u = (y - 1820) / 100;
+    return -20 + 32 * u * u;
+  }
+  if (y < 1860) {
+    const t = y - 1800;
+    return 13.72 - 0.332447 * t + 0.0068612 * t ** 2 + 0.0041116 * t ** 3 - 0.00037436 * t ** 4 + 0.0000121272 * t ** 5 - 0.0000001699 * t ** 6 + 0.000000000875 * t ** 7;
+  }
+  if (y < 1900) {
+    const t = y - 1860;
+    return 7.62 + 0.5737 * t - 0.251754 * t ** 2 + 0.01680668 * t ** 3 - 0.0004473624 * t ** 4 + t ** 5 / 233174;
+  }
+  if (y < 1920) {
+    const t = y - 1900;
+    return -2.79 + 1.494119 * t - 0.0598939 * t ** 2 + 0.0061966 * t ** 3 - 0.000197 * t ** 4;
+  }
+  if (y < 1941) {
+    const t = y - 1920;
+    return 21.2 + 0.84493 * t - 0.0761 * t ** 2 + 0.0020936 * t ** 3;
+  }
+  if (y < 1961) {
+    const t = y - 1950;
+    return 29.07 + 0.407 * t - t ** 2 / 233 + t ** 3 / 2547;
+  }
+  const t = y - 1975;
+  return 45.45 + 1.067 * t - t ** 2 / 260 - t ** 3 / 718;
+}
+
+/**
+ * The Terrestrial Time (Julian date) of a clock date in UTC: JPL's ephemerides run on TDB (within
+ * 2 ms of TT), the map's clock on UTC, 69.184 s behind since 2017 (32.184 s and the leap seconds;
+ * no later ones are known). Before 1972, TT − UT after Espenak & Meeus.
+ */
+export function ttJd(jdUtc: number): number {
+  let dt: number;
+  if (jdUtc >= LEAP_SECONDS[0][0]) {
+    let tai = LEAP_SECONDS[0][1];
+    for (const [from, s] of LEAP_SECONDS) {
+      if (jdUtc < from) break;
+      tai = s;
+    }
+    dt = tai + 32.184;
+  } else {
+    dt = deltaTBefore1972(2000 + (jdUtc - 2451544.5) / 365.25);
+  }
+  return jdUtc + dt / 86400;
+}
 const KM_PER_AU = 149_597_870.7;
 const DEG = Math.PI / 180;
 
@@ -33,6 +94,36 @@ export interface EphemerisMeta {
   bodies: Record<string, SeriesMeta>;
 }
 
+/** A moon's pieces of precessing ellipses (pipeline/galmap/satellites.py). */
+export interface MoonBodyMeta {
+  planet: string;
+  naif: number;
+  /** JPL's ephemeris of the moon (JUP365, SAT441, ...). */
+  source: string;
+  count: number;
+  /** Index of its first piece bound (float64 block) and of its first piece. */
+  b: number;
+  k: number;
+  /** The reference plane's axes, galactic: its node on the ICRF equator, 90 degrees on, its pole. */
+  axes: number[];
+  /** GM (km³/s²) where known: the planet's centre beside its system's barycentre. */
+  gm?: number;
+  /** The sidereal period (days; the card's). */
+  period?: number;
+}
+
+/** planets.json's moons block: JPL's satellite ephemerides as pieces of precessing ellipses. */
+export interface MoonSeriesMeta {
+  file: string;
+  hash?: string;
+  source: string;
+  boundCount: number;
+  pieceCount: number;
+  /** The planets' GM with their moons (km³/s², DE440). */
+  systemGm: Record<string, number>;
+  bodies: Record<string, MoonBodyMeta>;
+}
+
 /** planets.json's Solar System block. */
 export interface SolarSystemMeta {
   /** Standish table 2a (+ 2b): a, e, I, L, ϖ, Ω and their rates per century, then b, c, s, f. */
@@ -42,6 +133,7 @@ export interface SolarSystemMeta {
   /** Rotation from the ecliptic of J2000 to the galactic frame (rows). */
   eclipticToGalactic: number[][];
   ephemeris?: EphemerisMeta;
+  moons?: MoonSeriesMeta;
 }
 
 /** Position and velocity: galactic, km and km/day. */
@@ -117,6 +209,86 @@ export class Ephemeris {
   }
 }
 const moonTmp: State = { pos: [0, 0, 0], vel: [0, 0, 0] };
+
+/**
+ * The moons' orbits from JPL's satellite ephemerides: per moon, pieces of precessing ellipses (a, e,
+ * inclination, node, periapsis and mean longitude about the piece's middle, the node and the
+ * periapsis turning steadily, the mean longitude with a steady acceleration) relative to the moon's
+ * reference plane. Beyond its years a moon goes on along its first or last piece, its mean longitude
+ * at the rate of the piece's end.
+ */
+export class MoonSeries {
+  private constructor(
+    readonly meta: MoonSeriesMeta,
+    private readonly bounds: Float64Array,
+    private readonly rates: Float64Array,
+    private readonly params: Float32Array,
+  ) {}
+
+  static fromBuffer(meta: MoonSeriesMeta, buf: ArrayBuffer): MoonSeries {
+    const want = 8 * meta.boundCount + 8 * meta.pieceCount + 36 * meta.pieceCount;
+    if (buf.byteLength !== want) throw new Error(`${meta.file}: ${buf.byteLength} bytes, not those of planets.json`);
+    const bounds = new Float64Array(buf, 0, meta.boundCount);
+    const rates = new Float64Array(buf, 8 * meta.boundCount, meta.pieceCount);
+    const params = new Float32Array(buf, 8 * (meta.boundCount + meta.pieceCount), 9 * meta.pieceCount);
+    return new MoonSeries(meta, bounds, rates, params);
+  }
+
+  /** Whether a moon's pieces cover the date (else it goes on along its first or last one). */
+  covers(name: string, jd: number): boolean {
+    const m = this.meta.bodies[name];
+    return !!m && jd >= this.bounds[m.b] && jd <= this.bounds[m.b + m.count];
+  }
+
+  /** A moon's orbit at a date (around its planet's centre; false: not one of these moons). */
+  orbit(name: string, jd: number, out: Orbit): boolean {
+    const m = this.meta.bodies[name];
+    if (!m) return false;
+    const B = this.bounds;
+    // the piece of the date (the first or the last beyond them)
+    let lo = 0;
+    let hi = m.count - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (B[m.b + mid] <= jd) lo = mid;
+      else hi = mid - 1;
+    }
+    const t0 = B[m.b + lo];
+    const t1 = B[m.b + lo + 1];
+    const tm = 0.5 * (t0 + t1);
+    const tau = jd - tm;
+    // (the acceleration of the mean longitude only within the piece)
+    const tc = Math.min(Math.max(tau, t0 - tm), t1 - tm);
+    const p = this.params;
+    const o = 9 * (m.k + lo);
+    const n = this.rates[m.k + lo];
+    const nd = p[o + 8];
+    const N = p[o + 3] + p[o + 4] * tau;
+    const W = p[o + 5] + p[o + 6] * tau;
+    const lam = p[o + 7] + n * tau + nd * tc * (tau - 0.5 * tc);
+    const inc = p[o + 2];
+    const w = W - N;
+    const cn = Math.cos(N), sn = Math.sin(N), cw = Math.cos(w), sw = Math.sin(w), ci = Math.cos(inc), si = Math.sin(inc);
+    const pa = [cn * cw - sn * sw * ci, sn * cw + cn * sw * ci, sw * si];
+    const qa = [-cn * sw - sn * cw * ci, -sn * sw + cn * cw * ci, cw * si];
+    const ax = m.axes;
+    for (let k = 0; k < 3; k++) {
+      out.P[k] = pa[0] * ax[k] + pa[1] * ax[3 + k] + pa[2] * ax[6 + k];
+      out.Q[k] = qa[0] * ax[k] + qa[1] * ax[3 + k] + qa[2] * ax[6 + k];
+    }
+    out.a = p[o] / KM_PER_AU;
+    out.e = p[o + 1];
+    out.M = lam - W;
+    out.n = n + nd * tc - p[o + 6];
+    return true;
+  }
+}
+
+export async function loadMoonSeries(baseUrl: string, meta: MoonSeriesMeta, fetchFn: typeof fetch = fetch): Promise<MoonSeries> {
+  const res = await fetchFn(`${baseUrl}${meta.file}${meta.hash ? `?v=${meta.hash}` : ''}`);
+  if (!res.ok) throw new Error(`HTTP ${res.status} for ${meta.file}`);
+  return MoonSeries.fromBuffer(meta, await res.arrayBuffer());
+}
 
 /** An orbit as the map draws it: a (AU), e, P and Q (galactic unit vectors), the mean anomaly (rad) and its rate (rad/day). */
 export interface Orbit {

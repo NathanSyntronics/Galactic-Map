@@ -2,6 +2,22 @@
 
 Every round of changes that goes live raises the version by 0.01 (README, *Versions*).
 
+## 2.10 (2026-12-11)
+
+* The moons are where JPL's satellite ephemerides put them (JUP365 for Jupiter's, SAT441 for
+  Saturn's, and so on): the moons with a known size from 1850 to 2150, the small ones from 1990 to
+  2060, beyond those years going on along their orbits. Before, their mean orbital elements put
+  many of them far from their true place on their orbit. Each moon's card names its ephemeris.
+* A planet with large moons is drawn at its own centre, beside its system's centre of mass by its
+  moons' pull, and its moons around it, as JPL gives them.
+* The planets, the Moon and the moons are drawn for the clock's date in JPL's time scale: the clock
+  runs on UTC, JPL's ephemerides on TDB, 69 seconds later today (more than a thousand kilometres of
+  the Earth's orbit).
+* Info: *Where the data come from* explains, for readers without a background in astronomy, which
+  sources the map takes its stars, planets and moons, galaxies and spacecraft from, by which rules,
+  why, and what it does where sources disagree; *About the map* and *Sources & licences* are buttons
+  of their own.
+
 ## 2.09 (2026-12-11)
 
 * A Gaia star that SIMBAD knows by an HD number is called and designated by it (HD 173195, not

@@ -30,7 +30,7 @@ from scipy.spatial import cKDTree
 
 from .compare import read_stars
 from .coords import A_G, LY_PER_PC, unit_vectors
-from . import ephemeris, moons
+from . import ephemeris, moons, satellites
 from .download import CACHE_DIR, tap_sync
 from .sources.exoplanets import SOURCE_INFO, TAP
 
@@ -174,9 +174,10 @@ def ecliptic_to_galactic() -> list[list[float]]:
 
 
 def solar_system(out: Path, refresh: bool = False) -> dict:
-    """planets.json's block for the Solar System's planets and the Moon: Standish's secular elements,
-    the ecliptic's rotation, and DE440's series (ephemeris.build; none if NAIF does not answer: the
-    app then takes the secular elements throughout)."""
+    """planets.json's block for the Solar System's planets and moons: Standish's secular elements,
+    the ecliptic's rotation, DE440's series (ephemeris.build; none if NAIF does not answer: the app
+    then takes the secular elements throughout) and the moons' JPL ephemerides (satellites.build;
+    none if Horizons does not answer: the moons keep their mean elements)."""
     block = {
         "elements": {k: list(v) + list(SECULAR_EXTRA.get(k, (0.0, 0.0, 0.0, 0.0))) for k, v in SECULAR.items()},
         "range": list(SECULAR_RANGE),
@@ -191,6 +192,14 @@ def solar_system(out: Path, refresh: bool = False) -> dict:
             # (an annotation on the run's summary page)
             text = msg.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
             print(f"::warning title=Planets without DE440::{text}", flush=True)
+    try:
+        block["moons"] = satellites.build(out, refresh)
+    except Exception as err:  # the moons keep their mean elements, a little less exactly
+        msg = f"the moons' JPL ephemerides unavailable ({err}): the moons on their mean elements"
+        log.warning("planets: %s", msg)
+        if os.environ.get("GITHUB_ACTIONS") == "true":
+            text = msg.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+            print(f"::warning title=Moons without their ephemerides::{text}", flush=True)
     return block
 
 
@@ -532,7 +541,8 @@ def write(rows: list[dict], stars: pd.DataFrame, out: Path, solar_system_block: 
         # [node path, index, archive name, position, planets, habitable zone (4 edges, AU) or null]
         "hosts": [[h["path"], h["index"], h["name"], h["pos"], h["planets"], h["hz"], h.get("vel")] for h in sorted(hosts.values(), key=lambda h: h["i"])],
         "planets": planets,
-        "sources": [SOURCE_INFO] + ([ephemeris.SOURCE_INFO] if solar_system_block and "ephemeris" in solar_system_block else []) + [{
+        "sources": [SOURCE_INFO] + ([ephemeris.SOURCE_INFO] if solar_system_block and "ephemeris" in solar_system_block else [])
+        + ([satellites.SOURCE_INFO] if solar_system_block and "moons" in solar_system_block else []) + [{
             "key": "jpl-elements",
             "title": "E. M. Standish, Keplerian Elements for Approximate Positions of the Major Planets (JPL)",
             "url": "https://ssd.jpl.nasa.gov/planets/approx_pos.html",

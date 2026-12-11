@@ -106,7 +106,7 @@ import { GalaxyFlag, galaxyDesignation, galaxyName, galaxyRank, loadGalaxies, ty
 import { GalaxyLayer, milkyWayOpacity } from './render/galaxies';
 import { Legend, formatValue, type LegendFaction } from './ui/legend';
 import { LabelLayer, TopK, labelUnder, labelledStarNear, milkyWayLabelPos, namedCandidateLimit, onScreen, starPriority, type LabelCandidate } from './ui/labels';
-import { SettingsPanel } from './ui/panel';
+import { SettingsPanel, type GuideSectionKey } from './ui/panel';
 import { FilterBox, type FilterAttribute, type FilterRow } from './ui/filter-box';
 import { FactionBox, factionName, type FactionChange, type HomeStar } from './ui/faction-box';
 import { COLONY, FactionSim, FactionsSim, type FactionDef, type FactionEvent } from './factions/sim';
@@ -558,6 +558,8 @@ export class App {
     this.panel.onGoTo = (where) => (where === 'earth' ? this.goToEarth() : where === 'galaxy' ? this.goToGalaxy() : this.goToSun());
     this.panel.onHelp = () => this.showHelp();
     this.panel.onAbout = () => this.showAbout();
+    this.panel.onSources = () => this.showSources();
+    this.panel.onGuide = (section) => void this.showGuide(section);
     this.panel.setFilterContent(this.filterBox.root);
     this.filterBox.attributes = () => this.filterAttributes();
     this.filterBox.render();
@@ -3863,6 +3865,38 @@ export class App {
   private showAbout(): void {
     const body = el('div', 'dialog-body');
     body.innerHTML = t('aboutText');
+    this.openDialog(t('about'), body);
+  }
+
+  /** "Where the data come from": its sections (ui/data-guide, loaded when first opened), one at a time. */
+  private async showGuide(section: GuideSectionKey): Promise<void> {
+    const guide = await import('./ui/data-guide');
+    const lang = getLang();
+    const body = el('div', 'dialog-body');
+    const nav = el('nav', 'guide-nav filter-chips');
+    const text = el('div', 'guide-text');
+    body.append(nav, text);
+    this.openDialog(guide.guideTitle(section, lang), body);
+    const title = this.dialog.querySelector('.dialog-head h2');
+    const show = (s: GuideSectionKey) => {
+      text.innerHTML = guide.guideHtml(s, lang);
+      if (title) title.textContent = guide.guideTitle(s, lang);
+      for (const b of nav.querySelectorAll<HTMLButtonElement>('button')) b.classList.toggle('active', b.dataset.section === s);
+      this.dialog.scrollTop = 0;
+    };
+    for (const s of guide.GUIDE_SECTIONS) {
+      const b = el('button', 'btn chip', guide.guideTitle(s, lang));
+      b.dataset.section = s;
+      b.addEventListener('click', () => show(s));
+      nav.appendChild(b);
+    }
+    show(section);
+  }
+
+  /** The sources of the stars, planets, spacecraft and galaxies, with their citations and licences. */
+  private showSources(): void {
+    const body = el('div', 'dialog-body');
+    body.appendChild(el('p', '', t('sourcesIntro')));
     const list = (sources: { title: string; citation?: string; license?: string; url?: string; used?: number }[]) => {
       const ul = el('ul', 'sources');
       for (const src of sources) {
@@ -3897,10 +3931,11 @@ export class App {
     section('sourcesPlanets', this.ensurePlanets().then((c) => c?.sources ?? null));
     section('sourcesProbes', this.ensureProbes().then((c) => c?.sources ?? null));
     section('sourcesGalaxies', this.ensureGalaxies().then((c) => c?.sources ?? null));
+    body.appendChild(el('p', 'cite', t('licenceNote')));
     const foot = el('p', 'cite', t('versionN', { v: VERSION }));
     if (this.manifest) foot.textContent += ` · ${formatNumber(this.manifest.starCount)} ${t('stars')} · ${this.manifest.generated}`;
     body.appendChild(foot);
-    this.openDialog(t('about'), body);
+    this.openDialog(t('sourcesLicences'), body);
   }
 
   // ------------------------------------------------------------------ URL state
