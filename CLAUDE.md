@@ -1,5 +1,9 @@
 # Notes for working on this repository
 
+* **Accuracy first:** every object on the map (moons, planets, stars, galaxies, spacecraft) is shown
+  as correctly as it is known. Where a more exact source exists for anything (a newer data release,
+  a more precise measurement, a better catalogue), find it and use it; take each value from the
+  most precise source, and say on the object's card where it comes from.
 * **Versions:** every round of changes that goes live raises the version by 0.01 (1.00 -> 1.01 ->
   1.02 ...): `npm version minor --no-git-tag-version` (package.json 1.1.0 is shown as 1.01, see
   `src/version.ts`), plus an entry in `CHANGELOG.md`. One step per round of changes, not per commit.

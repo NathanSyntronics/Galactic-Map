@@ -60,7 +60,18 @@ stars within 200 pc and the Gaia values of the catalogue stars (before, all from
   (J2017.5), parallax (with DR4's bias), proper motion, photometry, RUWE and radial velocity;
   DR4's unreliable astrometry is never taken. A star's DR4 counterpart is the nearest probable
   match of its DR3 number in `dr3_neighbourhood`; a DR4 source that is the probable match of
-  several DR3 sources goes to the nearest (`core_dr4`).
+  several DR3 sources goes to the nearest (`core_dr4`). A DR3 number without a probable match
+  takes its nearest DR4 neighbour within 250 mas of about the same brightness that no other number
+  has, the distance measured at J2016.0 with the DR4 source's proper motion.
+* **Binaries with an acceleration solution.** DR4's `gaia_source` has no astrometry for them (the
+  solution is in `nss_acceleration_astro`), and `dr3_neighbourhood` measures their distance from
+  their DR3 neighbours without their proper motion, off by its motion over 1.5 years: none of them
+  is a probable match there, and one that moves faster than about 170 mas a year is not even near
+  its DR3 source. The pipeline measures these distances anew: for the catalogue stars with DR3's
+  positions (`core_dr4`), within 200 pc by asking for the neighbours' DR3 positions
+  (`remeasure_acc`). (Before 2.02 such a binary within 200 pc had no DR3 number: it was on the map
+  twice, as the catalogue's star and as a DR4 star, and inside 20 pc it was left out as a star the
+  census does not confirm.)
 * **The Gaia field** reaches from 0 to 200 pc: every DR4 source with a parallax above 4.9 mas and
   measured to better than about 11 % at the archive (`NEAR_WHERE_DR4`, `NEAR_ACC_WHERE`), then the
   same rule as before (five- or six-parameter solution, better than 10 % after the bias and the
@@ -73,11 +84,27 @@ stars within 200 pc and the Gaia values of the catalogue stars (before, all from
     better than 10 % that DR3 did not.
   * *Inside 100 pc:* the GCNS stays the list of DR3's stars; the stars that DR4 measures reliably
     and the GCNS lacks join it.
-  * *Inside 20 pc:* the census decides, as before: a star it does not confirm is left out.
+  * *Inside 20 pc:* the census decides: a star it does not confirm is left out (old catalogues'
+    phantoms, second entries of census objects), unless DR4 measures it as a star the census
+    lacks: to better than 5 %, moving across the sky at 2 km/s at least (a source without proper
+    motion this close is an artefact), and with no census object within 5″ that may be that very
+    star (one that no catalogue row stands for, or one without DR4's values;
+    `merge.census_newcomers`). The census was made with Gaia EDR3: DR4 puts a few stars inside
+    20 pc for the first time, binaries whose orbit solutions give their true parallaxes above all,
+    and resolves a few census objects into two.
   * Each star once, as beyond 200 pc (DR3 numbers, stars measured twice); a star of the DR3 field
     that no DR4 star of the selection stands for stays with its DR3 values.
-* **The 20 pc census** keeps its values (its own compilation of the best measurements; the
-  components of a tight system share one distance).
+* **The 20 pc census** (Kirkpatrick et al. 2024) is a compilation of the best measurements known in
+  2023: most of its parallaxes and proper motions are Gaia EDR3's (as DR3's), some DR2's, DR3's
+  binary solutions or Hipparcos's; those of the brown dwarfs Gaia hardly sees come from Spitzer
+  and ground-based programmes (its column `PlxPMRef`). A census object takes DR4's position,
+  parallax and proper motion where DR4 measures the parallax more precisely (both errors inflated
+  by the RUWE; `census20._take_gaia_dr4`): an object with a Gaia number its own DR4 star's; one
+  with a parallax of its own but no Gaia number (Hipparcos, ground-based or DR2 values) those of
+  the DR4 star within 3″ whose parallax agrees (of several the most precise); a parallax the census
+  adopted from another object of the system (marked "*") follows that object's. Then the
+  components of a tight system are placed at one common distance. Its radial velocity is DR4's,
+  else the census's (Gaia DR3's).
 * **Radial velocities:** DR4's, where a star takes DR4's values and DR4 has one: so many more stars
   within 200 pc move in three dimensions than with DR3.
 * **The star card** names Gaia DR4 for every star whose Gaia values are DR4's, also next to its
@@ -102,13 +129,16 @@ stars within 200 pc and the Gaia values of the catalogue stars (before, all from
 * **Cache files.** `gaia_dr4_precise_main.parquet` and `gaia_dr4_precise_acc.parquet` hold the two
   queries' rows, one per DR4 source (`reduce_dr4`); `gaia_dr4_precise.parquet` the combined table
   the build reads (`combine_dr4`). Within 200 pc likewise `gaia_dr4_near_rows.parquet`,
-  `gaia_dr4_near_acc_rows.parquet` and `gaia_dr4_near.parquet` (`load_near`). The pieces are kept
+  `gaia_dr4_near_acc_rows.parquet` and `gaia_dr4_near_v2.parquet` (`load_near`; the version in
+  its name, `NEAR_VERSION`, makes an older table anew from the cached rows). The pieces are kept
   in `dr4_<query>_parts` until a query is complete. The DR3 cache stays as it is.
 * **The catalogue stars' values** are asked for by their DR3 numbers, 2,000 to a query (a
   cross-match of `source_id` ranges through `dr3_neighbourhood` takes the archive longer than it
   allows, a list of numbers a few seconds): `gaia_dr4_core.parquet` holds the answers and
   `gaia_dr4_core_asked.npy` the numbers asked for, so that a new number costs only its own query;
   the pieces of an unfinished download wait in `dr4_core_parts`.
+* **The acceleration solutions' DR3 neighbours** within 200 pc are asked for by their DR4 numbers,
+  2,000 to a query, with DR3's positions (`remeasure_acc`), when the table within 200 pc is made.
 * A build with DR4 whose download is not complete yet takes DR3 for that run, for the part that is
   missing (beyond 200 pc, within 200 pc, the catalogue stars), with a warning on the run's page, so
   that the site can always be built. While a build takes DR3 (`GAIA_RELEASE` set to

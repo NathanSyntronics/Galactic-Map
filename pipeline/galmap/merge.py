@@ -25,6 +25,17 @@ ARCSEC = np.pi / (180 * 3600)
 COMMON_EPOCH = 2016.0
 # The 20 pc census is complete to this distance (pc): stars certainly closer must be census objects.
 CENSUS_LIMIT_PC = 20.0
+# ... except Gaia DR4 stars it lacks (it was made with Gaia EDR3: DR4 puts a few stars inside 20 pc
+# for the first time, binaries above all, and resolves a few of its objects into two): those that
+# DR4 measures to better than CENSUS_DR4_REL_ERR, that move across the sky at CENSUS_DR4_MIN_VTAN
+# km/s at least (a source without proper motion this close is an artefact), and whose census
+# objects within CENSUS_DR4_ARCSEC are all catalogue rows with DR4's values (a census object that
+# no catalogue row stands for, or one without DR4's values, may be that very star)
+CENSUS_DR4_REL_ERR = 0.05
+CENSUS_DR4_MIN_VTAN = 2.0
+CENSUS_DR4_ARCSEC = 5.0
+#: the source bits of the catalogues (a census object with none of them is the census's alone)
+CATALOGUE_BITS = Flag.SRC_GCNS | Flag.SRC_ATHYG | Flag.SRC_HYG | Flag.SRC_GAIA | Flag.SRC_EXOPLANET
 
 
 def _empty_like(n: int) -> dict:
@@ -676,8 +687,15 @@ def merge_census(stars: pd.DataFrame, census: pd.DataFrame) -> pd.DataFrame:
                 s.at[j, col] = v
 
     def apply(j: int, r) -> None:
-        # (the census's position and parallax replace the row's: they are no longer Gaia DR4's)
-        s.at[j, "src"] = (int(s.at[j, "src"]) | Flag.SRC_CENSUS20) & ~Flag.GAIA_DR4
+        # the census's position and parallax replace the row's: they are Gaia DR4's where the census
+        # object took DR4's (census20._take_gaia_dr4) or the row's own, which the census lacked
+        own = bool(int(s.at[j, "src"]) & Flag.GAIA_DR4) and np.isclose(r.ra, s.at[j, "ra"]) and np.isclose(r.plx, s.at[j, "plx"])
+        dr4 = Flag.GAIA_DR4 if bool(getattr(r, "gaia_dr4", False)) or own else 0
+        s.at[j, "src"] = ((int(s.at[j, "src"]) | Flag.SRC_CENSUS20) & ~Flag.GAIA_DR4) | dr4
+        rv = float(getattr(r, "rv", np.nan))
+        if np.isfinite(rv):
+            # (Gaia's radial velocity of the census object: DR4's where it has one, else DR3's)
+            s.at[j, "rv"], s.at[j, "rv_gaia"] = rv, True
         s.at[j, "ra"], s.at[j, "dec"], s.at[j, "epoch"] = r.ra, r.dec, r.epoch
         s.at[j, "plx"], s.at[j, "plx_err"] = r.plx, r.plx_err
         s.at[j, "plx_src"] = "census_est" if r.plx_estimated else "census"
@@ -722,9 +740,13 @@ def merge_census(stars: pd.DataFrame, census: pd.DataFrame) -> pd.DataFrame:
     log.info("census: %d leaves merged into existing rows, %d added as new objects", len(leaves) - len(new_rows), len(new_rows))
     if new_rows:
         nr = pd.DataFrame(new_rows)
+        dr4 = nr["gaia_dr4"].fillna(False).to_numpy(bool) if "gaia_dr4" in nr else np.zeros(len(nr), bool)
+        rv = nr["rv"].to_numpy(float) if "rv" in nr else np.full(len(nr), np.nan)
         add = pd.DataFrame(
             {
-                "src": Flag.SRC_CENSUS20,
+                "src": np.where(dr4, Flag.SRC_CENSUS20 | Flag.GAIA_DR4, Flag.SRC_CENSUS20),
+                "rv": rv,
+                "rv_gaia": np.isfinite(rv),
                 "ra": nr["ra"],
                 "dec": nr["dec"],
                 "epoch": nr["epoch"].fillna(COMMON_EPOCH),
@@ -779,11 +801,38 @@ def merge_census(stars: pd.DataFrame, census: pd.DataFrame) -> pd.DataFrame:
     # census, which uses the Gaia parallax, may simply put them beyond 20 pc (nu2 CMa: 48.85 vs 50.63 mas).
     real_bright = (s["plx_src"].to_numpy() == "hip") & s["gaia"].notna().to_numpy()
     drop = s["census_row"].isna().to_numpy() & inside & ~real_bright & ~s["is_sun"].to_numpy(dtype=bool)
+    kept = census_newcomers(s, drop)
+    drop &= ~kept
     precise = drop & (err / plx < 0.05)
-    log.info(
-        "within %.0f pc: %d rows not confirmed by the census dropped (%d of them with precise parallaxes: %s)",
-        CENSUS_LIMIT_PC, int(drop.sum()), int(precise.sum()),
-        ", ".join(str(v) for v in s.loc[precise, "gj"].fillna(s.loc[precise, "gaia"].astype(str)).head(10)),
-    )
+
+    def names(mask: np.ndarray) -> str:
+        sub = s.loc[mask]
+        ids = sub["gaia"].astype("string").fillna(sub["gaia_dr4"].astype("string") if "gaia_dr4" in sub else pd.NA)
+        return ", ".join(str(v) for v in sub["gj"].astype(object).where(sub["gj"].notna(), ids).head(10))
+
+    log.info("within %.0f pc: %d rows not confirmed by the census dropped (%d of them with precise parallaxes: %s); "
+             "%d Gaia DR4 stars it lacks kept (%s)", CENSUS_LIMIT_PC, int(drop.sum()), int(precise.sum()), names(precise),
+             int(kept.sum()), names(kept))
     s = s[~drop].reset_index(drop=True)
     return s
+
+
+def census_newcomers(s: pd.DataFrame, cand: np.ndarray) -> np.ndarray:
+    """Of the rows `cand` (certainly inside 20 pc, no census object) those Gaia DR4 measures as stars
+    the census lacks (CENSUS_DR4_REL_ERR, CENSUS_DR4_MIN_VTAN, CENSUS_DR4_ARCSEC)."""
+    src = s["src"].fillna(0).to_numpy(np.int64)
+    plx, err = s["plx"].to_numpy(float), s["plx_err"].to_numpy(float)
+    pmra, pmdec = s["pmra"].to_numpy(float), s["pmdec"].to_numpy(float)
+    dr4 = ((src & Flag.GAIA_DR4) != 0) & (s["plx_src"].to_numpy() == "gaia")
+    with np.errstate(divide="ignore", invalid="ignore"):
+        vtan = 4.74047 * np.hypot(pmra, pmdec) / plx
+        ok = cand & dr4 & (err / plx < CENSUS_DR4_REL_ERR) & (vtan >= CENSUS_DR4_MIN_VTAN)
+    doubtful = s["census_row"].notna().to_numpy() & ~(((src & CATALOGUE_BITS) != 0) & ((src & Flag.GAIA_DR4) != 0))
+    if not ok.any() or not doubtful.any():
+        return ok
+    ra, dec = _positions_at(s["ra"], s["dec"], np.nan_to_num(pmra), np.nan_to_num(pmdec), s["epoch"].fillna(COMMON_EPOCH))
+    tree = cKDTree(unit_vectors(ra[doubtful], dec[doubtful]))
+    idx = np.nonzero(ok)[0]
+    near = tree.query_ball_point(unit_vectors(ra[idx], dec[idx]), r=CENSUS_DR4_ARCSEC * ARCSEC)
+    ok[idx[np.array([len(v) > 0 for v in near], bool)]] = False
+    return ok

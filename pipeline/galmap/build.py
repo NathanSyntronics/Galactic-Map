@@ -279,7 +279,8 @@ def build(
     a = athyg.load(refresh)
     if limit:
         a = a.sample(n=min(limit, len(a)), random_state=1).sort_index()
-    ids = a["gaia"].dropna().astype("int64").to_numpy()
+    # (AT-HYG's Gaia numbers and the census's: the census takes DR4's values where more precise)
+    ids = np.union1d(a["gaia"].dropna().astype("int64").to_numpy(), census20.gaia_ids(refresh))
     try:
         g = gaia.load(refresh, extra_ids=ids, rel=rel_core)
     except DR4_UNAVAILABLE as err:
@@ -289,6 +290,8 @@ def build(
     s = merge.athyg_rows(a, hyg.load(refresh), gaia.load_hipparcos(refresh))
     s = s[~s["is_sun"].astype(bool)]
     s = merge.merge_gcns(s, gcns.load(refresh), g)
+    # (the census's stars and those around it: the census takes DR4's values where more precise)
+    g_census = g[g["source_id"].isin(census20.gaia_ids(refresh)).to_numpy() | (g["parallax"].to_numpy(float) > census20.NEAR_PLX)].copy()
     del a, g  # the full AT-HYG and Gaia tables are no longer needed (memory)
     gc.collect()
     # bulk sources: (name, chunk iterator factory, selection)
@@ -304,6 +307,8 @@ def build(
             near = gaia.load_field(refresh, rel_near)
         # (with DR4 also the stars inside 100 pc that the GCNS lacks: no upper parallax limit)
         s = merge.add_gaia_field(s, near, **({"max_plx": np.inf} if rel_near is not gaia.DR3 else {}))
+        if "dr4_source_id" in near:
+            g_census = pd.concat([g_census, near[near["parallax"].to_numpy(float) > census20.NEAR_PLX]], ignore_index=True)
         del near
         gc.collect()
     if precise:
@@ -320,7 +325,7 @@ def build(
         if len(promoted):
             s = merge.add_gaia_field(s, promoted, **sel.kwargs())
     s = merge.dedupe_against_gaia(s)
-    s = merge.merge_census(s, census20.load(refresh))
+    s = merge.merge_census(s, census20.load(refresh, gaia=g_census))
     s = pd.concat([s, sun_row()], ignore_index=True)
     s["is_sun"] = s["is_sun"].fillna(False).astype(bool)
     s["src"] = s["src"].fillna(0).astype(np.int64)

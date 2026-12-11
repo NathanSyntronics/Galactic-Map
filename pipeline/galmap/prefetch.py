@@ -14,6 +14,8 @@ import logging
 import time
 from typing import Callable
 
+import numpy as np
+
 log = logging.getLogger(__name__)
 
 
@@ -25,7 +27,8 @@ def steps() -> list[tuple[str, Callable[[], object]]]:
         # the cross-matches and the stars AT-HYG names by Gaia id, as the build asks for them (with
         # DR4: and DR4's values of them)
         a = athyg.load()
-        gaia.load(extra_ids=a["gaia"].dropna().astype("int64").to_numpy(), rel=rel)
+        ids = np.union1d(a["gaia"].dropna().astype("int64").to_numpy(), census20.gaia_ids())
+        gaia.load(extra_ids=ids, rel=rel)
 
     def gaia_dr4() -> None:
         # (all of DR4, for a switch back from DR3)

@@ -107,7 +107,132 @@ def _inherit(df: pd.DataFrame, parent: np.ndarray, cols: list[str]) -> None:
         df[c] = vals[c]
 
 
-def load(refresh: bool = False) -> pd.DataFrame:
+def gaia_ids(refresh: bool = False) -> np.ndarray:
+    """The Gaia (E)DR3 numbers the census gives (so that the Gaia download includes them)."""
+    raw = pd.read_csv(fetch(URL, FILE, refresh=refresh), dtype=str, keep_default_na=False, encoding="utf-8", usecols=["Gaia"])
+    return _prefixed_int(raw["Gaia"], r"Gaia [DE]*R\d").dropna().astype("int64").to_numpy()
+
+
+#: the Gaia rows a build hands to load (`gaia`): those of the census's Gaia numbers and of the stars
+#: with a larger parallax than this (mas; about 33 pc), among which load finds objects by position
+NEAR_PLX = 30.0
+#: a census row without a Gaia number takes the values of the Gaia DR4 star within this distance
+#: (arcsec, at DR4's epoch) whose parallax agrees with its own (within 15 % + 3 mas, or 4 sigma)
+DR4_MATCH_ARCSEC = 3.0
+
+
+def _take_gaia_dr4(df: pd.DataFrame, raw: pd.DataFrame, gaia: pd.DataFrame | None) -> None:
+    """Census rows take Gaia DR4's values where DR4 measures their parallax more precisely: the census
+    took most of its parallaxes from Gaia EDR3 or DR2 (column PlxPMRef). `gaia`: Gaia rows with DR4's
+    values (dr4_source_id; gaia.overlay_dr4's and gaia.load_near's) of the census's Gaia numbers and
+    of the stars around it. In turn:
+
+    1. a row with a Gaia number takes its DR4 star's position, parallax and proper motion;
+    2. a row with its own parallax but no Gaia number (Hipparcos, ground-based or Gaia DR2 values
+       without a number) those of the DR4 star at its position (DR4_MATCH_ARCSEC, a parallax that
+       agrees; of several the most precise; no star a Gaia number of the census names);
+    3. a row whose parallax the census adopted from another row of its system (PlxPMRef marked "*",
+       the same parallax and error) the DR4 parallax that row took.
+
+    Both errors are inflated by the RUWE (the census's by its own, where its parallax is Gaia's), and
+    DR4's parallax is corrected for its bias. Such rows are marked (gaia_dr4); every row gets Gaia's
+    radial velocity, DR4's where it has one, else the census's (DR3's), as rv."""
+    n = len(df)
+    df["gaia_dr4"] = False
+    rv = _num(raw["Gaia_RV"]).to_numpy(float).copy() if "Gaia_RV" in raw else np.full(n, np.nan)
+    if gaia is None or "dr4_source_id" not in gaia or not len(gaia):
+        df["rv"] = rv
+        return
+    from ..coords import propagate, unit_vectors
+
+    d4 = pd.to_numeric(gaia["dr4_source_id"], errors="coerce").fillna(-1).to_numpy(np.int64)
+    g = gaia[d4 >= 0].drop_duplicates("dr4_source_id").reset_index(drop=True)
+    plx4 = g["parallax"].to_numpy(float) - np.nan_to_num(g["parallax_zp"].to_numpy(float))
+    err4 = g["parallax_error"].to_numpy(float) * np.maximum(1.0, np.nan_to_num(g["ruwe"].to_numpy(float), nan=1.0))
+    usable = np.isfinite(plx4) & (plx4 > 0) & np.isfinite(err4) & (err4 > 0)
+    ref = raw["PlxPMRef"].str.strip() if "PlxPMRef" in raw else pd.Series("", index=raw.index)
+    ruwe_c = _num(raw["RUWE"]).to_numpy(float) if "RUWE" in raw else np.full(n, np.nan)
+    plx_c, err_c0 = df["plx"].to_numpy(float).copy(), df["plx_err"].to_numpy(float).copy()
+    err_c = err_c0 * np.where(ref.str.startswith("Gaia").to_numpy(bool), np.maximum(1.0, np.nan_to_num(ruwe_c, nan=1.0)), 1.0)
+    took = np.full(n, -1)  # the row of g whose values a census row took
+
+    # 1. by Gaia number
+    gid = df["gaia"]
+    pos = pd.Series(np.arange(len(g)), index=g["source_id"].to_numpy(np.int64))
+    pos = pos[(pos.index >= 0) & ~pos.index.duplicated()]
+    idx = np.nonzero((gid.notna() & gid.isin(pos.index)).to_numpy(bool))[0]
+    j = pos.loc[gid.iloc[idx].astype("int64").to_numpy()].to_numpy()
+    better = usable[j] & ~(np.isfinite(err_c[idx]) & (err_c[idx] <= err4[j]))
+    took[idx[better]] = j[better]
+    by_number = int(better.sum())
+
+    # 2. by position: rows with their own parallax (not adopted) and coordinates but no Gaia number
+    named = np.isin(g["source_id"].to_numpy(np.int64), gid.dropna().astype("int64").to_numpy())
+    cand = np.nonzero(gid.isna().to_numpy() & ~ref.str.endswith("*").to_numpy(bool) & np.isfinite(plx_c)
+                      & df["ra"].notna().to_numpy() & df["dec"].notna().to_numpy())[0]
+    free = np.nonzero(usable & ~named)[0]
+    by_position = 0
+    if len(cand) and len(free):
+        from scipy.spatial import cKDTree
+
+        ep4 = np.nan_to_num(g["ref_epoch"].to_numpy(float), nan=2017.5)
+        gra, gdec = propagate(g["ra"].to_numpy(float)[free], g["dec"].to_numpy(float)[free], g["pmra"].to_numpy(float)[free],
+                              g["pmdec"].to_numpy(float)[free], 2017.5 - ep4[free])
+        cra, cdec = propagate(df["ra"].to_numpy(float)[cand], df["dec"].to_numpy(float)[cand], df["pmra"].to_numpy(float)[cand],
+                              df["pmdec"].to_numpy(float)[cand], 2017.5 - df["epoch"].fillna(2000.0).to_numpy(float)[cand])
+        cu, gu = unit_vectors(cra, cdec), unit_vectors(gra, gdec)
+        near = cKDTree(gu).query_ball_point(cu, r=np.radians(DR4_MATCH_ARCSEC / 3600.0))
+        pairs = []
+        for k, i in enumerate(cand):
+            best = None
+            for m in near[k]:
+                jj = free[m]
+                tol = max(0.15 * plx_c[i] + 3.0, 4.0 * np.hypot(err4[jj], np.nan_to_num(err_c[i], nan=0.0)))
+                if abs(plx4[jj] - plx_c[i]) <= tol and (best is None or err4[jj] < err4[best[1]]):
+                    best = (float(np.linalg.norm(cu[k] - gu[m])), jj)
+            if best is not None and not (np.isfinite(err_c[i]) and err_c[i] <= err4[best[1]]):
+                pairs.append((best[0], int(i), best[1]))
+        used: set[int] = set()
+        for _, i, jj in sorted(pairs):
+            if jj not in used:
+                used.add(jj)
+                took[i] = jj
+                by_position += 1
+
+    rows = np.nonzero(took >= 0)[0]
+    sub = g.iloc[took[rows]]
+    for col, vals in (("ra", sub["ra"]), ("dec", sub["dec"]), ("epoch", sub["ref_epoch"].fillna(2017.5)), ("plx", plx4[took[rows]]),
+                      ("plx_err", err4[took[rows]]), ("pmra", sub["pmra"]), ("pmdec", sub["pmdec"])):
+        arr = df[col].to_numpy(float).copy()
+        arr[rows] = np.asarray(vals, float)
+        df[col] = arr
+    if "radial_velocity" in sub:
+        rv4 = sub["radial_velocity"].to_numpy(float)
+        rv[rows] = np.where(np.isfinite(rv4), rv4, rv[rows])
+    flag = np.zeros(n, bool)
+    flag[rows] = True
+
+    # 3. parallaxes the census adopted from another row of the system follow that row
+    copies = 0
+    system = df["system_row"].to_numpy()
+    src_key = {}
+    for i in rows:
+        src_key.setdefault((system[i], plx_c[i], err_c0[i]), i)
+    p, e = df["plx"].to_numpy(float).copy(), df["plx_err"].to_numpy(float).copy()
+    for i in np.nonzero(ref.str.endswith("*").to_numpy(bool) & ~flag & np.isfinite(plx_c))[0]:
+        k = src_key.get((system[i], plx_c[i], err_c0[i]))
+        if k is not None:
+            p[i], e[i], flag[i] = p[k], e[k], True
+            copies += 1
+    df["plx"], df["plx_err"], df["gaia_dr4"], df["rv"] = p, e, flag, rv
+    log.info("20 pc census: Gaia DR4's values (more precise than the census's) for %d objects by their Gaia number, %d by "
+             "their position, %d parallaxes adopted from those", by_number, by_position, copies)
+
+
+def load(refresh: bool = False, gaia: pd.DataFrame | None = None) -> pd.DataFrame:
+    """The census, one row per census row (systems and their components), its values Gaia DR4's where
+    DR4 measures a star more precisely (`gaia`: the rows of gaia.load with DR4's values, see
+    _take_gaia_dr4); components of tight systems at one common distance."""
     path = fetch(URL, FILE, refresh=refresh)
     raw = pd.read_csv(path, dtype=str, keep_default_na=False, encoding="utf-8")
     raw = raw[raw["DefaultName"].str.strip() != ""].reset_index(drop=True)
@@ -174,6 +299,8 @@ def load(refresh: bool = False) -> pd.DataFrame:
     df.loc[missing, "ra"] = sra[missing]
     df.loc[missing, "dec"] = sdec[missing]
     df.loc[missing & df["epoch"].isna().to_numpy(), "epoch"] = 2000.0
+    # (before the components inherit their systems' values and tight systems share one distance)
+    _take_gaia_dr4(df, raw, gaia)
 
     # other catalogue names as a list
     names = []

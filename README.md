@@ -414,7 +414,9 @@ docs/       DATA_FORMAT.md – the binary format shared by both sides
 ### Merging the catalogues
 
 The pipeline (`pipeline/galmap/merge.py`) gives the sources this precedence:
-1. the 20 pc census;
+1. the 20 pc census, its values Gaia DR4's where DR4 measures a star more precisely than the
+   census's source (mostly Gaia EDR3): found by the census's Gaia number, else by position, and
+   passed on to the components that share the parallax;
 2. Gaia: DR4 where it measures the parallax more precisely (its error inflated by the RUWE, as
    below; corrected for DR4's parallax bias), else DR3 (corrected for the zero point of Lindegren
    et al. 2021);
@@ -431,6 +433,10 @@ It handles the following cases:
   position, parallax and brightness is merged into it, with its names and identifiers.
 * **Phantom neighbours.** Stars that old catalogues place certainly inside 20 pc but that the
   census does not confirm are removed. These are the result of bad Hipparcos or Gliese distances.
+  A Gaia DR4 star the census lacks stays when DR4 measures it to better than 5 %, it moves across
+  the sky as a star that close does, and no census object within 5″ may be that very star: DR4 puts
+  a few stars inside 20 pc for the first time (binaries with an orbit solution above all) and
+  resolves a few census objects into two.
 * **Multiple systems.** Components of a tight census system share one distance (individual
   parallaxes of close pairs are perturbed by the orbit); a faint companion with a noisy parallax
   is placed at its system's distance if that lies within its own error bars.

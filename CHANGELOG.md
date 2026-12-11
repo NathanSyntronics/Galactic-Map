@@ -2,6 +2,23 @@
 
 Every round of changes that goes live raises the version by 0.01 (README, *Versions*).
 
+## 2.02 (2026-12-11)
+
+* The 20 pc census takes Gaia DR4's values wherever DR4 measures an object more precisely than the
+  census's own source, mostly Gaia EDR3 (the census dates from 2023): found by the object's Gaia
+  number, else by its position (bright stars with Hipparcos values, ground-based parallaxes), and
+  the components that share their system's parallax follow. Their cards name Gaia DR4.
+* Binaries with an acceleration solution in DR4 are found under their DR3 numbers again: the
+  archive measures their distance from their DR3 source without their motion. Within 200 pc a
+  fast-moving one was on the map twice (as the catalogue's star and as a DR4 star), and the
+  catalogue's stars among them kept DR3's values.
+* Within 20 pc the map keeps the DR4 stars the census lacks where DR4 measures them precisely:
+  stars that DR4 places inside 20 pc for the first time (binaries whose orbit solutions give their
+  true distance) and companions DR4 resolves. A source without proper motion, an artefact this
+  close, stays out (docs/GAIA_DR4.md).
+* Notes for working on the repository: every object as correctly as it is known, each value from
+  the most precise source (CLAUDE.md).
+
 ## 2.01 (2026-12-10)
 
 * The stars within 200 pc come from Gaia DR4 too, and so do the Gaia values of the other catalogues'
