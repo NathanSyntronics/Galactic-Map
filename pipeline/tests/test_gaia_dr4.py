@@ -528,3 +528,18 @@ def test_field_within_200_pc_from_dr4(tmp_path, monkeypatch):
     kept = f.loc[-1].set_index("source_id")
     assert sorted(kept.index) == [32, 33] and set(kept["ref_epoch"]) == {2016.0}
     assert gaia.load_field(rel=gaia.DR3)["source_id"].tolist() == [31, 32, 33]
+
+
+def test_rows_by_number_are_those_asked_for(tmp_path, monkeypatch):
+    # the cache keeps every number asked for so far; a call gets the rows of its own numbers only
+    asked = []
+
+    def tap_sync(url, q, **k):
+        ids = [int(v) for v in q.split("IN (")[1].rstrip(")").split(",")]
+        asked.append(ids)
+        return pd.DataFrame({"source_id": [str(v) for v in ids], **{c: "1.0" for c in gaia.NUMERIC}})
+
+    monkeypatch.setattr(gaia, "tap_sync", tap_sync)
+    assert sorted(gaia.fetch_ids([1, 2, 3], cache=tmp_path)["source_id"]) == [1, 2, 3]
+    assert sorted(gaia.fetch_ids([3, 4], cache=tmp_path, workers=2)["source_id"]) == [3, 4]
+    assert asked == [[1, 2, 3], [4]]

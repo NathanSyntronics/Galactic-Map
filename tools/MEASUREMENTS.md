@@ -314,3 +314,23 @@ second; over the internet, loading the data takes most of the time. A Sun–Bete
   two-body orbits, 2,115 source-environment solutions, 1,883 of them with a DR3 parallax: median
   |Δϖ|/σ 0.48, 90 % below 27, 325 above 3σ and 244 above 10σ (mostly G 19–21 with formal errors of
   0.02–0.04 mas).
+* 2.04 (CI, 11 December 2026): the catalogue stars 2,704,114 with DR4's values (2.03: 2,715,244),
+  53,131 of them source-environment solutions that agree with DR3; 11,130 such solutions refused.
+  Inside 20 pc 51 rows left out (20 precise), 5 DR4 stars kept (no longer HR 7637); the build
+  13,735,934 stars, within 100 pc 313,715, within 200 pc 2,188,786, 89,381 systems, 343 s. Its
+  Pages deployment timed out while syncing the files (the site stayed at 2.03; 2.05 carries it).
+* 2.05 (CI, 11 December 2026): beyond 200 pc 343,535 solutions without a parallax bias, 215,937
+  confirmed by DR3's parallax, 127,598 left out (119,572 of them without a DR3 parallax); their
+  DR3 numbers outside DR3's selection, 233,269, asked for in 117 queries (about 10 min, three at
+  once); 52,947 stars kept from DR3 (2.00: 51,809); 12,376,183 rows, 10,948,256 in the selection
+  (2.00: 10,982,245). The build 13,703,839 stars (2.04: 13,735,934), within 100 pc 313,715, within
+  200 pc 2,188,798; 1834 s, because the build's catalogue table took the numbers asked for along
+  (fetch_ids returned its whole cache: 3,034,559 DR3 sources, their DR4 values asked for in the
+  build; fixed afterwards, no change to the map). Live: HR 7637 at 72.41 ly from Hipparcos; cards
+  of Barnard's Star "20-pc-Zensus, Gaia GCNS, AT-HYG, Gaia DR4", UPM J0151+4652 "20-pc-Zensus,
+  Gaia DR4", LP 932-81 "Gaia GCNS, Gaia DR4", HR 7637 "AT-HYG".
+* Stars on the live map twice after 2.05 (`dups202.py`, within 326 ly): 313,237 stars, 12,308
+  pairs, 4,358 with a "Gaia DR4" star (2.02: 4,845; 2.01: 6,202), 92 of them with the DR3 number
+  equal to the DR4 one (2.02: 275; 2.01: 406): 53 where the DR3 source has another DR4 source as
+  its probable match (the one with its number a second source 60 mas to 2″ away), 39 where it has
+  none and the source with its number is 60–250 mas (36) or more (3) away.

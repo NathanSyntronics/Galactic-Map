@@ -472,7 +472,10 @@ def fetch_ids(ids, cache: Path | None = None, refresh: bool = False, workers: in
         cache.mkdir(parents=True, exist_ok=True)
         have.to_parquet(out, index=False)
         np.save(asked_file, np.union1d(asked, todo))
-    return have if have is not None else pd.DataFrame(columns=["source_id", *NUMERIC])
+    if have is None:
+        return pd.DataFrame(columns=["source_id", *NUMERIC])
+    # (the cache holds the rows of every number asked for so far: only those of `ids`)
+    return have[have["source_id"].isin(ids)].reset_index(drop=True)
 
 
 def load_hipparcos(refresh: bool = False) -> pd.DataFrame:
