@@ -345,6 +345,14 @@ def build(
         if not use_simbad:
             raise RuntimeError("disabled with --no-simbad")
         basic, ident = simbad.load(refresh)
+        # the stars within 100 pc that SIMBAD's parallax selection misses, by their Gaia numbers
+        try:
+            more_b, more_i = simbad.load_by_gaia(simbad.missed(s, ident), refresh)
+            basic = pd.concat([basic, more_b], ignore_index=True).drop_duplicates("oid").reset_index(drop=True)
+            ident = pd.concat([ident, more_i], ignore_index=True).drop_duplicates().reset_index(drop=True)
+            log.info("SIMBAD: %d more objects by the Gaia numbers of stars within 100 pc", len(more_b))
+        except Exception as err:  # the names of the stars SIMBAD's selection has stay
+            log.warning("SIMBAD by Gaia number unavailable: %s", err)
         sb_idents, sb_info = simbad.attach(s, basic, ident)
         if sources_bulk:
             lookups.simbad = simbad.SimbadByGaia(basic, ident, taken=set(int(v) for v in sb_info["simbad_oid"].dropna()))

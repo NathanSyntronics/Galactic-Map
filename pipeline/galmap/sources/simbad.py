@@ -116,6 +116,63 @@ def wds_table(t: pd.DataFrame) -> dict[tuple[str, int], str]:
     return out
 
 
+#: SIMBAD objects of stars within about 100 pc that the parallax selection (W10) misses, because
+#: SIMBAD has no parallax for them or a smaller one (Gaia DR4 brought them within 100 pc, or DR3 had
+#: none: HD 173195): asked for by the stars' Gaia numbers, as "Gaia DR3 n" and "Gaia DR2 n" (SIMBAD
+#: lists some only under their DR2 number, mostly the same as DR3's), BY_GAIA_PER_QUERY at a time.
+#: Cached with the numbers asked for; attach matches them by Gaia number or by position.
+BY_GAIA_PER_QUERY = 1000
+BY_GAIA_BASIC_FILE = DIR / "simbad_basic_by_gaia.csv"
+BY_GAIA_IDENT_FILE = DIR / "simbad_ident_by_gaia.csv"
+BY_GAIA_ASKED_FILE = DIR / "simbad_by_gaia_asked.npy"
+BASIC_COLUMNS = "b.oid, b.main_id, b.otype, b.ra, b.dec, b.pmra, b.pmdec, b.plx_value, b.plx_err, b.sp_type"
+
+
+def load_by_gaia(ids, refresh: bool = False) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """The SIMBAD objects (basic rows and all their identifiers, as load's) whose identifiers include
+    "Gaia DR3 n" or "Gaia DR2 n" for the numbers `ids` (see BY_GAIA_PER_QUERY)."""
+    ids = np.unique(np.asarray(ids, dtype=np.int64))
+    have = refresh is False and BY_GAIA_BASIC_FILE.exists() and BY_GAIA_IDENT_FILE.exists() and BY_GAIA_ASKED_FILE.exists()
+    basic = pd.read_csv(BY_GAIA_BASIC_FILE, dtype=str, keep_default_na=False) if have else pd.DataFrame(columns=[c[2:] for c in BASIC_COLUMNS.split(", ")])
+    ident = pd.read_csv(BY_GAIA_IDENT_FILE, dtype=str, keep_default_na=False) if have else pd.DataFrame(columns=["oidref", "id"])
+    asked = np.load(BY_GAIA_ASKED_FILE) if have else np.array([], np.int64)
+    todo = np.setdiff1d(ids, asked)
+    if len(todo):
+        frames_b, frames_i = [basic], [ident]
+        for k in range(0, len(todo), BY_GAIA_PER_QUERY):
+            chunk = todo[k : k + BY_GAIA_PER_QUERY]
+            names = ",".join(f"'Gaia DR3 {int(v)}','Gaia DR2 {int(v)}'" for v in chunk)
+            hit = tap_sync(TAP, f"SELECT i.oidref FROM ident AS i WHERE i.id IN ({names})", mirrors=TAP_MIRRORS, timeout=600)
+            oids = sorted(set(pd.to_numeric(hit["oidref"]).astype("int64").tolist())) if len(hit) else []
+            if oids:
+                o = ",".join(str(v) for v in oids)
+                frames_b.append(tap_sync(TAP, f"SELECT {BASIC_COLUMNS} FROM basic AS b WHERE b.oid IN ({o})", mirrors=TAP_MIRRORS, timeout=600))
+                frames_i.append(tap_sync(TAP, f"SELECT i.oidref, i.id FROM ident AS i WHERE i.oidref IN ({o})", mirrors=TAP_MIRRORS, timeout=600,
+                                         maxrec=MAXREC))
+            log.info("SIMBAD by Gaia number: %d of %d numbers asked, %d objects", min(k + BY_GAIA_PER_QUERY, len(todo)), len(todo), len(oids))
+        basic = pd.concat([f.astype(str) for f in frames_b], ignore_index=True).drop_duplicates("oid")
+        ident = pd.concat([f.astype(str) for f in frames_i], ignore_index=True).drop_duplicates()
+        DIR.mkdir(parents=True, exist_ok=True)
+        basic.to_csv(BY_GAIA_BASIC_FILE, index=False)
+        ident.to_csv(BY_GAIA_IDENT_FILE, index=False)
+        np.save(BY_GAIA_ASKED_FILE, np.union1d(asked, todo))
+    return _tidy(basic, ident)
+
+
+def _tidy(basic: pd.DataFrame, ident: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """load's frames from the raw rows: numeric object ids, identifiers without repeated blanks,
+    stellar objects only."""
+    basic = basic.copy()
+    ident = ident.copy()
+    basic["oid"] = pd.to_numeric(basic["oid"]).astype("int64")
+    basic["main_id"] = basic["main_id"].astype(str).str.replace(r"\s+", " ", regex=True).str.strip()
+    basic = basic[~basic["otype"].isin(NON_STELLAR)].reset_index(drop=True)
+    ident["oidref"] = pd.to_numeric(ident["oidref"]).astype("int64")
+    ident["id"] = ident["id"].astype(str).str.replace(r"\s+", " ", regex=True).str.strip()
+    ident = ident[ident["oidref"].isin(basic["oid"])].reset_index(drop=True)
+    return basic, ident
+
+
 def load_wds(refresh: bool = False) -> dict[tuple[str, int], str]:
     """WDS numbers of all stars in SIMBAD by HIP and Gaia DR3 number (see WDS_QUERY)."""
     return wds_table(_fetch(WDS_QUERY, WDS_COUNT, WDS_FILE, refresh))
@@ -137,16 +194,20 @@ def wds_of(stars: pd.DataFrame, table: dict[tuple[str, int], str]) -> np.ndarray
 
 
 def load(refresh: bool = False) -> tuple[pd.DataFrame, pd.DataFrame]:
-    basic = _fetch(BASIC_QUERY, BASIC_COUNT, BASIC_FILE, refresh)
-    ident = _fetch(IDENT_QUERY, IDENT_COUNT, IDENT_FILE, refresh)
-    basic["oid"] = pd.to_numeric(basic["oid"]).astype("int64")
-    basic["main_id"] = basic["main_id"].str.replace(r"\s+", " ", regex=True).str.strip()
-    basic = basic[~basic["otype"].isin(NON_STELLAR)].reset_index(drop=True)
-    ident["oidref"] = pd.to_numeric(ident["oidref"]).astype("int64")
-    ident["id"] = ident["id"].str.replace(r"\s+", " ", regex=True).str.strip()
-    ident = ident[ident["oidref"].isin(basic["oid"])].reset_index(drop=True)
+    basic, ident = _tidy(_fetch(BASIC_QUERY, BASIC_COUNT, BASIC_FILE, refresh), _fetch(IDENT_QUERY, IDENT_COUNT, IDENT_FILE, refresh))
     log.info("SIMBAD: %d objects, %d identifiers", len(basic), len(ident))
     return basic, ident
+
+
+def missed(stars: pd.DataFrame, ident: pd.DataFrame) -> np.ndarray:
+    """The Gaia DR3 numbers of the stars within 100 pc (MIN_PLX, by their own parallax) that no SIMBAD
+    object of load's selection names by its Gaia DR3 or HIP number (for load_by_gaia)."""
+    named_g = set(exact_int64(ident.loc[ident["id"].str.startswith("Gaia DR3 "), "id"].str.slice(9)).dropna().tolist())
+    named_h = set(pd.to_numeric(ident.loc[ident["id"].str.match(r"^HIP \d+$"), "id"].str.slice(4)).astype("int64").tolist())
+    g, h = stars["gaia"].astype("Int64"), stars["hip"].astype("Int64")
+    near = stars["plx"].to_numpy(float) > MIN_PLX
+    todo = near & g.notna().to_numpy() & ~g.isin(named_g).to_numpy() & ~h.isin(named_h).to_numpy()
+    return g[todo].astype("int64").to_numpy()
 
 
 def attach(stars: pd.DataFrame, basic: pd.DataFrame, ident: pd.DataFrame) -> tuple[dict[int, list[str]], pd.DataFrame]:

@@ -431,6 +431,12 @@ export class App {
   /** Of them, those the level of detail draws anyway (not only as a faction's or the filter's): the faint stars' brightness follows their number. */
   private litInView = 0;
   private lastTime = performance.now();
+  /**
+   * The moment the clock is read for (performance.now() at the start of the frame): everything a
+   * frame draws (the stars' motion, the planets, the spacecraft, the view that follows one of them)
+   * is for one and the same date, also while the clock races.
+   */
+  private frameNow = performance.now();
   private hashTimer = 0;
   private lastTap = { time: 0, x: 0, y: 0 };
   /** Galaxies (docs/GALAXIES.md): loaded when the view first reaches galaxy scales or the search is used. */
@@ -1688,7 +1694,7 @@ export class App {
    */
   private planetJd(): number {
     const c = this.planetClock;
-    const now = performance.now();
+    const now = this.frameNow;
     const speed = this.store.get().planetSpeed;
     let current = c.jd + ((now - c.ms) / 1000) * daysPerSecond(c.speed);
     // the clock stops at the ends of its range (two million years either way)
@@ -4090,6 +4096,7 @@ export class App {
     const now = performance.now();
     const dt = Math.min((now - this.lastTime) / 1000, 0.1);
     this.lastTime = now;
+    this.frameNow = now;
     this.nav.update(dt);
     this.radiusFollowsZoom();
     this.updateMotion(this.store.get());

@@ -2,6 +2,18 @@
 
 Every round of changes that goes live raises the version by 0.01 (README, *Versions*).
 
+## 2.06 (2026-12-11)
+
+* A planet, moon or star the view is centred on stays exactly in the centre while the clock runs,
+  also at a month or a year per second: everything a frame draws (and the view that follows) is
+  for one and the same moment; before, the object was drawn a moment later than the view moved, so
+  that it seemed to jump about the centre.
+* Stars that SIMBAD lists without a parallax of 10 mas or more (Gaia DR4 brought them within 100 pc,
+  or DR3 measured none) get their names and identifiers too, looked up by their Gaia numbers.
+* A catalogue entry without a usable distance gives its names and numbers (HD, Tycho, Hipparcos) to
+  the Gaia star at its position, of the same brightness, instead of being dropped: HD 173195 is
+  called so again.
+
 ## 2.05 (2026-12-11)
 
 * Beyond 200 pc too, a star of DR4's source-environment pipeline counts only where DR3 confirms

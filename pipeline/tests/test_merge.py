@@ -125,6 +125,21 @@ def test_dedupe_merges_catalogue_row_into_gaia_row():
     assert len(out) == 1 and out.loc[0, "gaia"] == 555 and out.loc[0, "gj"] == "GJ 1003"
 
 
+def test_catalogue_row_without_a_distance_gives_its_names_to_the_gaia_row():
+    # a Tycho/HD star whose catalogue distance is unusable (Gaia DR3 measured no parallax) and the
+    # Gaia DR4 row of the same star 0.36" away: its numbers move there; another one 3" off stays
+    a = athyg_frame([
+        dict(id=1, tyc="455-2021-1", hd=173195, dist=np.nan, dist_src="NONE", ra_deg=10.0001, vmag=8.9),
+        dict(id=2, tyc="455-9999-1", hd=999999, dist=np.nan, dist_src="NONE", ra_deg=20.0 + 3 / 3600, vmag=8.9),
+    ])
+    s = merge.athyg_rows(merge.link_gaia(a, gaia_frame([dict(source_id=1)])), hyg_frame())
+    out = merge.merge_gcns(s, gcns_frame([dict(source_id=555, plx=50.3, ra=10.0, gmag=8.47, bp_rp=1.43),
+                                          dict(source_id=556, plx=50.3, ra=20.0, gmag=8.47, bp_rp=1.43)]))
+    out = merge.dedupe_against_gaia(out).set_index("gaia")
+    assert out.loc[555, "hd"] == 173195 and out.loc[555, "tyc"] == "455-2021-1"
+    assert pd.isna(out.loc[556, "hd"])
+
+
 def census_frame(rows):
     base = dict(
         census_row=0, census_name="X", depth=0, is_leaf=True, parent_row=-1, system_row=0, n_comps_row=1,

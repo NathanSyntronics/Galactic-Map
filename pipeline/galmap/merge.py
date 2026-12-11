@@ -407,18 +407,31 @@ def add_gaia_field(stars: pd.DataFrame, field: pd.DataFrame, **selection) -> pd.
     return pd.concat([stars, field_rows(new, plx, err)], ignore_index=True)
 
 
-def dedupe_candidates(s: pd.DataFrame) -> pd.DataFrame:
-    """Rows dedupe_against_gaia may merge into a Gaia row: no Gaia astrometry, a parallax above
-    1 mas; with their position at the Gaia epoch and the search radius (radians)."""
+#: a catalogue row without a usable parallax is the same star as a Gaia row only this close (arcsec,
+#: and of the same brightness): it gives the Gaia row its names and numbers instead of being lost
+EXACT_ARCSEC = 1.5
+
+
+def _dedupe_rows(s: pd.DataFrame) -> np.ndarray:
+    """dedupe_against_gaia's candidates: rows without Gaia astrometry with a parallax above 1 mas,
+    or with none at all (old catalogue entries whose distance is unknown or unusable)."""
     is_g = s["gaia"].notna().to_numpy()
     plx = s["plx"].to_numpy(float)
-    cand = np.nonzero(~is_g & np.isfinite(plx) & (plx > 1.0) & ~s["is_sun"].to_numpy(bool))[0]
+    return np.nonzero(~is_g & ((np.isfinite(plx) & (plx > 1.0)) | ~np.isfinite(plx)) & ~s["is_sun"].to_numpy(bool))[0]
+
+
+def dedupe_candidates(s: pd.DataFrame) -> pd.DataFrame:
+    """Rows dedupe_against_gaia may merge into a Gaia row (_dedupe_rows), with their position at the
+    Gaia epoch and the search radius (radians)."""
+    plx = s["plx"].to_numpy(float)
+    cand = _dedupe_rows(s)
     ra, dec = _positions_at(
         s["ra"].to_numpy(float)[cand], s["dec"].to_numpy(float)[cand], np.nan_to_num(s["pmra"].to_numpy(float)[cand]),
         np.nan_to_num(s["pmdec"].to_numpy(float)[cand]), s["epoch"].to_numpy(float)[cand],
     )
     gliese_only = (s["tyc"].isna() & s["hip"].isna()).to_numpy()[cand]
-    return pd.DataFrame({"row": cand, "ra": ra, "dec": dec, "radius": np.where(gliese_only, 60.0, 3.0) * ARCSEC})
+    radius = np.where(np.isfinite(plx[cand]), np.where(gliese_only, 60.0, 3.0), EXACT_ARCSEC)
+    return pd.DataFrame({"row": cand, "ra": ra, "dec": dec, "radius": radius * ARCSEC})
 
 
 def dedupe_against_gaia(s: pd.DataFrame) -> pd.DataFrame:
@@ -429,7 +442,7 @@ def dedupe_against_gaia(s: pd.DataFrame) -> pd.DataFrame:
     # rows with a Gaia id are distinct Gaia sources (even where a Hipparcos parallax was preferred)
     is_g = s["gaia"].notna().to_numpy()
     plx = s["plx"].to_numpy(float)
-    cand = np.nonzero(~is_g & np.isfinite(plx) & (plx > 1.0) & ~s["is_sun"].to_numpy(bool))[0]
+    cand = _dedupe_rows(s)
     gi = np.nonzero(is_g & (plx > 0.5))[0]
     if not len(cand) or not len(gi):
         return s
@@ -450,8 +463,8 @@ def dedupe_against_gaia(s: pd.DataFrame) -> pd.DataFrame:
             jj = gi[j]
             d = float(np.linalg.norm(cu[k] - gu[j]))
             e_i = err[i] if np.isfinite(err[i]) else 0.3 * plx[i]  # Gliese distances without errors
-            if e_i > 0.5 * plx[i]:
-                if d > 1.5 * ARCSEC:  # a useless parallax: only an exact position (and brightness) counts
+            if not np.isfinite(plx[i]) or e_i > 0.5 * plx[i]:
+                if d > EXACT_ARCSEC * ARCSEC:  # no usable parallax: only an exact position (and brightness) counts
                     continue
             elif abs(plx[i] - plx[jj]) > 3 * np.hypot(e_i, err[jj]) + 0.05 * plx[jj]:
                 continue

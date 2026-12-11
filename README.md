@@ -377,7 +377,7 @@ specified in [`docs/ROUTES.md`](docs/ROUTES.md):
 | [Hipparcos new reduction](https://doi.org/10.1051/0004-6361:20078357) (van Leeuwen 2007) | parallaxes of bright stars whose Gaia solution is poor |
 | [AT-HYG v4.0](https://codeberg.org/astronexus/athyg) and [HYG v4.4](https://codeberg.org/astronexus/hyg) (D. Nash, CC BY-SA 4.0) | 2.5 million Tycho-2 / Hipparcos stars, classical designations, Gliese systems |
 | [IAU Catalog of Star Names](https://exopla.net/star-names/modern-iau-star-names/) (WGSN) | official proper names |
-| [SIMBAD](https://simbad.cds.unistra.fr/) (Wenger et al. 2000, CDS Strasbourg) | identifiers, common names, object types and spectral types within 100 pc |
+| [SIMBAD](https://simbad.cds.unistra.fr/) (Wenger et al. 2000, CDS Strasbourg) | identifiers, common names, object types and spectral types within 100 pc (the objects with a SIMBAD parallax of 10 mas or more, and those of the map's other stars within 100 pc, by their Gaia numbers) |
 | [Wikidata](https://www.wikidata.org/) (CC0), queried via [QLever](https://qlever.dev/) | English and German Wikipedia article titles, the reference for the most common name |
 | [NASA Exoplanet Archive](https://exoplanetarchive.ipac.caltech.edu/) (Planetary Systems Composite Parameters, DOI 10.26133/NEA13) | number of known planets per host star; the planets' orbits, radii and masses |
 | [JPL approximate planetary elements](https://ssd.jpl.nasa.gov/planets/approx_pos.html) (E. M. Standish) | the orbits of the Solar System's planets |
@@ -430,7 +430,9 @@ It handles the following cases:
 * **Bad cross-identifications.** A Gaia link is rejected when the Gaia G magnitude is
   inconsistent with V; the rejected source then never supplies the distance.
 * **Duplicates.** A catalogue entry without Gaia astrometry that coincides with a Gaia star in
-  position, parallax and brightness is merged into it, with its names and identifiers.
+  position, parallax and brightness is merged into it, with its names and identifiers; one without
+  a usable distance (Gaia DR3 measured no parallax) when it lies within 1.5″ of the Gaia star and is
+  as bright, so that a star DR4 measures keeps its HD or Tycho name.
 * **Phantom neighbours.** Stars that old catalogues place certainly inside 20 pc but that the
   census does not confirm are removed. These are the result of bad Hipparcos or Gliese distances.
   A Gaia DR4 star the census lacks stays when DR4 measures it to better than 5 %, it moves across
