@@ -2,6 +2,13 @@
 
 Every round of changes that goes live raises the version by 0.01 (README, *Versions*).
 
+## 2.04 (2026-12-11)
+
+* A catalogue star takes the values of a solution of DR4's source-environment pipeline (close
+  pairs, which DR4 gives neither a parallax bias nor a RUWE nor a reliability flag) only where it
+  agrees with DR3's parallax: such a solution put HR 7637 (Gliese 773.3) at 15 pc instead of 22,
+  inside 20 pc.
+
 ## 2.03 (2026-12-11)
 
 * Stars whose Gaia DR3 entry has no G magnitude (or one that DR4 measures quite differently) are

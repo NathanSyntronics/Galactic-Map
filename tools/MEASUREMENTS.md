@@ -295,3 +295,22 @@ second; over the internet, loading the data takes most of the time. A Sun–Bete
   a HIP, HD or TYC designation, 1,514 without a DR3 source within 250 mas and 197 the same source
   as a DR3 one (closer than 60 mas). Within 21 pc the 60 mas rule gives 11 more DR4 sources their
   DR3 numbers (2MASS J0835−0819, WISE J2141−5118, CD−36 6589 B among them).
+* 2.03 (CI, 11 December 2026): within 200 pc 72,240 DR4 sources without a probable DR3 match
+  measured anew, 33,312 with a DR3 neighbour (2.02: 30,197); 2,136,723 of 2,177,277 with their DR3
+  number (2.02: 2,133,633); 102,602 DR3 field stars kept from DR3 (2.02: 103,459); field: 496,745
+  in the catalogue already, 1,668,968 added. The catalogue stars: 29,903 more by a neighbour
+  measured anew (2.02: 27,498), 2,832,556 with a DR4 counterpart, 2,715,244 more precise. Inside
+  20 pc 51 rows left out (20 precise), the same 6 DR4 stars kept; the build 13,736,301 stars,
+  within 100 pc 313,511, within 200 pc 2,188,601, 89,357 systems, 333 s.
+* The live map after 2.03: Groombridge 34 A and B once each (the rows left out with their numbers
+  were second entries); LP 932-81 at 55.81 ly, HD 173195 at 64.82 ly, Kelu-1 at 61.12 ly, UPM
+  J0151+4652 and its companion at 61.6 ly, all with DR4 values; HR 7637 (Gliese 773.3) at
+  48.51 ly from a DR4 source-environment solution of 67.17 ± 0.03 mas (DR3: no parallax; Hipparcos
+  45.04 ± 0.99; DR2 46.93 ± 0.93; the companion's environment solution −0.18 ± 0.03 mas).
+* DR4 solutions by origin among the neighbours of 4,000 DR3 sources closer than 100 pc: 4,039
+  standard (51 of them without RUWE and parallax bias), 494 source environment (none with a RUWE or
+  a parallax bias), 142 two-body orbits, 90 acceleration, 35 multiple orbits (the NSS ones without
+  RUWE, with a bias). Beyond 200 pc (three source_id ranges, parallax < 5 mas, ϖ/σ > 90): 5,252
+  two-body orbits, 2,115 source-environment solutions, 1,883 of them with a DR3 parallax: median
+  |Δϖ|/σ 0.48, 90 % below 27, 325 above 3σ and 244 above 10σ (mostly G 19–21 with formal errors of
+  0.02–0.04 mas).

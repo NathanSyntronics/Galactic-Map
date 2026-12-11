@@ -424,19 +424,27 @@ def test_dr3_neighbours_measured_anew(monkeypatch):
 
 def test_catalogue_stars_take_dr4_values_where_more_precise():
     dr3 = pd.DataFrame({
-        "source_id": np.array([1, 2, 3, 4, 5], np.int64), "ra": 10.0, "dec": 0.0, "parallax": 20.0,
-        "parallax_error": [0.02, 0.02, 0.005, 0.02, 0.02], "pmra": 0.5, "pmdec": 0.5, "ruwe": [1.0, 3.0, 1.0, 1.0, 1.0],
+        "source_id": np.array([1, 2, 3, 4, 5, 6, 7, 8], np.int64), "ra": 10.0, "dec": 0.0,
+        "parallax": [20.0, 20.0, 20.0, 20.0, 20.0, 49.05, np.nan, 20.0],
+        "parallax_error": [0.02, 0.02, 0.005, 0.02, 0.02, 0.72, np.nan, 0.02], "pmra": 0.5, "pmdec": 0.5,
+        "ruwe": [1.0, 3.0, 1.0, 1.0, 1.0, 2.35, np.nan, 1.0],
         "phot_g_mean_mag": 9.0, "bp_rp": 0.9, "nu_eff_used_in_astrometry": 1.5, "pseudocolour": np.nan, "ecl_lat": 10.0,
-        "astrometric_params_solved": 31, "parallax_zp": -0.03,
+        "astrometric_params_solved": [31] * 6 + [3, 31], "parallax_zp": -0.03,
     })
     core = gaia.core_dr4(core_rows([
         dict(dr3_source_id=1, source_id=101, parallax_error=0.01, radial_velocity=4.0),   # more precise
         dict(dr3_source_id=2, source_id=201, parallax_error=0.03, ruwe=1.0),               # DR3's error inflated by its RUWE 3
         dict(dr3_source_id=3, source_id=301, parallax_error=0.01),                          # DR3 more precise
         dict(dr3_source_id=4, source_id=401, parallax_error=0.001, unreliable_astrometry="true"),
+        # solutions without a parallax bias (DR4's source-environment pipeline): one that agrees with
+        # DR3 (Kelu-1), one for a star DR3 has no parallax of (HR 7637), one far off DR3's
+        dict(dr3_source_id=6, source_id=601, parallax=53.31, parallax_error=0.18, ruwe="", tentative_parallax_bias="",
+             unreliable_astrometry=""),
+        dict(dr3_source_id=7, source_id=701, parallax=67.17, parallax_error=0.03, ruwe="", tentative_parallax_bias=""),
+        dict(dr3_source_id=8, source_id=801, parallax=25.0, parallax_error=0.01, ruwe="", tentative_parallax_bias=""),
     ]))
     out = gaia.overlay_dr4(dr3, core).set_index("source_id")
-    assert list(out["dr4_source_id"]) == [101, 201, -1, -1, -1]
+    assert list(out["dr4_source_id"]) == [101, 201, -1, -1, -1, 601, -1, -1]
     assert out.loc[1, "parallax_error"] == 0.01 and out.loc[1, "ref_epoch"] == 2017.5 and out.loc[1, "radial_velocity"] == 4.0
     assert out.loc[1, "parallax_zp"] == -0.02 and out.loc[1, "pmra"] == 1.0
     assert out.loc[3, "parallax_error"] == 0.005 and out.loc[3, "ref_epoch"] == 2016.0 and np.isnan(out.loc[3, "radial_velocity"])

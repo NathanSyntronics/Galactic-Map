@@ -63,7 +63,10 @@ stars within 200 pc and the Gaia values of the catalogue stars (before, all from
   values where DR4 measures the parallax more precisely: its error, inflated by the RUWE as every
   Gaia error, is smaller than DR3's (`overlay_dr4`). DR4's values are then the star's position
   (J2017.5), parallax (with DR4's bias), proper motion, photometry, RUWE and radial velocity;
-  DR4's unreliable astrometry is never taken. A star's DR4 counterpart is the nearest probable
+  DR4's unreliable astrometry is never taken. A solution of DR4's source-environment pipeline
+  (close pairs; DR4 gives them neither a parallax bias nor a RUWE nor a reliability flag) is taken
+  only where it agrees with DR3's own parallax within 3σ (`NO_BIAS_SIGMA`): such solutions can be far
+  off (HR 7637: 67.17 ± 0.03 mas against Hipparcos's 45.04 ± 0.99, its companion's negative). A star's DR4 counterpart is the nearest probable
   match of its DR3 number in `dr3_neighbourhood`; a DR4 source that is the probable match of
   several DR3 sources goes to the nearest (`core_dr4`). A DR3 number without a probable match
   takes its nearest DR4 neighbour within 250 mas of about the same brightness (or within 60 mas)
@@ -167,6 +170,11 @@ stars within 200 pc and the Gaia values of the catalogue stars (before, all from
 Tests: `pipeline/tests/test_gaia_dr4.py`.
 
 ## Open points
+
+* **Source-environment solutions beyond 200 pc.** The precise query takes them as they are; in
+  samples a sixth of those with a DR3 parallax disagree with it by more than 3σ, most of them faint
+  sources with formal errors far below what Gaia measures at their brightness. They need the same
+  check as the catalogue stars' (DR3's parallaxes of their counterparts).
 
 * **Photometry.** DR4's G band and its zero points differ slightly from DR3's (hence the
   asymmetric ΔG window of `probable_match`). The colour–temperature relations of the map were

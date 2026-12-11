@@ -692,6 +692,9 @@ def core_dr4(rows: pd.DataFrame, dr3: pd.DataFrame | None = None) -> pd.DataFram
     t = t.reset_index(drop=True)
     out = pd.DataFrame({"source_id": t["dr3_source_id"].to_numpy(np.int64), "dr4_source_id": t["source_id"].to_numpy(np.int64)})
     _dr4_values(t, out)
+    # (a solution DR4 gives no parallax bias: see overlay_dr4)
+    bias = pd.to_numeric(t[DR4.zero_point], errors="coerce").to_numpy(float) if DR4.zero_point in t else np.zeros(len(t))
+    out["dr4_no_bias"] = ~np.isfinite(bias)
     return out
 
 
@@ -703,11 +706,19 @@ OVERLAY_COLUMNS = (
 )
 
 
+#: a DR4 solution without a parallax bias (DR4 gives the solutions of its source-environment
+#: pipeline neither a bias nor a RUWE nor a reliability flag) stands for a catalogue star only where
+#: it agrees with DR3's own parallax within this many sigma: such solutions of close pairs can be far
+#: off (HR 7637: 67.17 +- 0.03 mas against Hipparcos's 45.04 +- 0.99, its companion's negative)
+NO_BIAS_SIGMA = 3.0
+
+
 def overlay_dr4(df: pd.DataFrame, core: pd.DataFrame) -> pd.DataFrame:
     """The DR3 rows `df` (gaia.load's) with DR4's values (core_dr4) where DR4 measures the parallax
     more precisely: its error, inflated by the RUWE as merge.gaia_parallax does, is smaller (DR4's
-    unreliable astrometry never). The DR3 number stays; dr4_source_id says whose values a row has
-    (-1: DR3's), ref_epoch their epoch; DR4's radial velocity comes with DR4's values."""
+    unreliable astrometry never; a solution without a parallax bias only where it agrees with DR3's
+    parallax, NO_BIAS_SIGMA). The DR3 number stays; dr4_source_id says whose values a row has (-1:
+    DR3's), ref_epoch their epoch; DR4's radial velocity comes with DR4's values."""
     out = df.copy()
     out["dr4_source_id"] = np.int64(-1)
     out["ref_epoch"] = DR3.epoch
@@ -724,7 +735,13 @@ def overlay_dr4(df: pd.DataFrame, core: pd.DataFrame) -> pd.DataFrame:
     e3 = inflated(out["parallax_error"].to_numpy(float)[idx], out["ruwe"].to_numpy(float)[idx])
     e4 = inflated(sub["parallax_error"], sub["ruwe"])
     ok4 = (sub["astrometric_params_solved"].to_numpy() != 0) & np.isfinite(sub["parallax"].to_numpy(float)) & np.isfinite(e4) & (e4 > 0)
+    no_bias = sub["dr4_no_bias"].to_numpy(bool) if "dr4_no_bias" in sub else np.zeros(len(sub), bool)
+    p3 = out["parallax"].to_numpy(float)[idx] - np.nan_to_num(out["parallax_zp"].to_numpy(float)[idx])
+    p4 = sub["parallax"].to_numpy(float) - np.nan_to_num(sub["parallax_zp"].to_numpy(float))
+    agree = np.isfinite(p3) & np.isfinite(e3) & (np.abs(p4 - p3) <= NO_BIAS_SIGMA * np.hypot(e3, e4))
     better = ok4 & ~(np.isfinite(e3) & (e3 <= e4))
+    refused = better & no_bias & ~agree
+    better &= ~refused
     rows = idx[better]
     for col in (*OVERLAY_COLUMNS, "dr4_source_id"):
         if col in sub:
@@ -732,7 +749,9 @@ def overlay_dr4(df: pd.DataFrame, core: pd.DataFrame) -> pd.DataFrame:
             arr[rows] = sub[col].to_numpy()[better]
             out[col] = arr
     log.info("Gaia DR4 values of the catalogue stars: %d of %d DR3 sources have a DR4 counterpart, %d of them "
-             "with a more precise parallax (these take DR4's values)", len(idx), len(out), len(rows))
+             "with a more precise parallax (these take DR4's values; %d solutions without a parallax bias among them, "
+             "%d more refused: they do not agree with DR3's parallax)", len(idx), len(out), len(rows), int((better & no_bias).sum()),
+             int(refused.sum()))
     return out
 
 
