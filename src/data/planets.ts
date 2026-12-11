@@ -4,6 +4,7 @@
  * converted here to the world frame of the stars, and the mean anomaly at J2000.
  */
 import { Vector3 } from 'three';
+import { Ephemeris, KM_PER_LY, loadEphemeris, orbitPosition, osculating, secularOrbit, type Orbit, type SolarSystemMeta, type State } from './ephemeris';
 import { worldVelocity } from './motion';
 import type { SourceInfo } from './octree';
 
@@ -47,6 +48,26 @@ export interface PlanetFile {
   hosts: [string, number, string, [number, number, number], number, (HabitableZone | null)?, ([number, number, number] | null)?][];
   planets: PlanetRow[];
   sources: SourceInfo[];
+  /** The Solar System's orbits: secular elements and DE440 (docs/PLANETS.md, "Ephemeris"). */
+  solarSystem?: SolarSystemMeta;
+}
+
+/** Where a Solar System body's orbit comes from at a date (the card names it). */
+export type OrbitSource = 'de440' | 'secular' | 'elements';
+
+/** The orbit model of a Solar System planet or the Moon (shared: the ephemeris joins it once loaded). */
+export interface SolarModel {
+  body: string;
+  /** Standish's secular elements (the planets; the Earth's are the Earth–Moon barycentre's). */
+  elements: number[] | null;
+  ctx: SolarContext;
+  /** The orbit of the file (the Moon's beyond DE440's years). */
+  file: { a: number; e: number; P: Vector3; Q: Vector3; m0: number; period: number };
+}
+
+export interface SolarContext {
+  meta: SolarSystemMeta;
+  ephemeris: Ephemeris | null;
 }
 
 /**
@@ -106,6 +127,10 @@ export interface Planet {
   parent: number | null;
   /** A planet's moons (indices), from the innermost. */
   moons: number[];
+  /** A Solar System planet's or the Moon's orbit model: its orbit (a, e, P, Q, m0, period) is then that of the date drawn. */
+  model: SolarModel | null;
+  /** The orbit's size, shape and period as the file gives them (the card shows these, not those of the date). */
+  shown: { a: number; e: number; period: number };
 }
 
 export interface PlanetCatalogue {
@@ -114,6 +139,8 @@ export interface PlanetCatalogue {
   /** Host by star key. */
   byStar: Map<string, number>;
   sources: SourceInfo[];
+  /** The Solar System's orbit models (null: the file has none). */
+  solar: SolarContext | null;
 }
 
 const world = (v: [number, number, number]) => new Vector3(v[0], v[2], -v[1]);
@@ -150,13 +177,95 @@ export function decodePlanets(file: PlanetFile): PlanetCatalogue {
     return {
       host, name, nameDe, a, e, period, m0, P: world(P), Q: world(Q), radius: num(radius), mass: num(mass), eqt: num(eqt),
       method: file.methods[method] ?? '', year, flags, incl: num(incl), parent: isMoon ? parent : null, moons: [],
+      model: null, shown: { a, e, period },
     };
   });
+  // the Solar System's planets (their secular elements) and the Moon (DE440 only)
+  const solar: SolarContext | null = file.solarSystem ? { meta: file.solarSystem, ephemeris: null } : null;
+  if (solar) {
+    for (const p of planets) {
+      if (!(p.flags & PlanetFlag.SOLAR_SYSTEM)) continue;
+      const elements = p.parent === null ? (solar.meta.elements[p.name] ?? null) : null;
+      if (elements || solar.meta.ephemeris?.bodies[p.name]) {
+        const file = { a: p.a, e: p.e, P: p.P.clone(), Q: p.Q.clone(), m0: p.m0, period: p.period };
+        p.model = { body: p.name, elements, ctx: solar, file };
+      }
+    }
+  }
   planets.forEach((p, i) => {
     if (p.parent !== null && planets[p.parent]) planets[p.parent].moons.push(i);
   });
   for (const p of planets) p.moons.sort((x, y) => planets[x].a - planets[y].a);
-  return { hosts, planets, byStar: new Map(hosts.map((h, i) => [h.key, i])), sources: file.sources ?? [] };
+  return { hosts, planets, byStar: new Map(hosts.map((h, i) => [h.key, i])), sources: file.sources ?? [], solar };
+}
+
+const stateTmp: State = { pos: [0, 0, 0], vel: [0, 0, 0] };
+const orbitTmp: Orbit = { a: 0, e: 0, P: [0, 0, 0], Q: [0, 0, 0], M: 0, n: 0 };
+const posTmp: [number, number, number] = [0, 0, 0];
+
+/** Where a Solar System body's orbit comes from at a date (null: not one of them). */
+export function orbitSource(p: Planet, jd: number): OrbitSource | null {
+  const m = p.model;
+  if (!m) return null;
+  if (m.ctx.ephemeris?.covers(m.body, jd)) return 'de440';
+  return m.elements ? 'secular' : 'elements';
+}
+
+/**
+ * A model body's offset from its star (its planet: the Moon) at a date, world frame, ly: DE440's
+ * where it reaches, else the secular elements' (false: neither, the orbit of the file).
+ */
+function modelOffset(m: SolarModel, jd: number, out: Vector3): boolean {
+  const eph = m.ctx.ephemeris;
+  if (eph?.state(m.body, jd, stateTmp)) {
+    const r = stateTmp.pos;
+    out.set(r[0] / KM_PER_LY, r[2] / KM_PER_LY, -r[1] / KM_PER_LY);
+    return true;
+  }
+  if (!m.elements) return false;
+  orbitPosition(secularOrbit(m.elements, m.ctx.meta.eclipticToGalactic, m.ctx.meta.range, jd, orbitTmp), posTmp);
+  out.set(posTmp[0] / AU_PER_LY, posTmp[2] / AU_PER_LY, -posTmp[1] / AU_PER_LY);
+  return true;
+}
+
+/**
+ * The orbits of the Solar System's model bodies at a date (their osculating orbit from DE440, else
+ * their secular elements): what the map draws, the body exactly on it. Their a, e, P, Q, period and
+ * m0 change; `shown` keeps the file's.
+ */
+export function updateSolarOrbits(cat: PlanetCatalogue, jd: number): void {
+  if (!cat.solar) return;
+  for (const p of cat.planets) {
+    const m = p.model;
+    if (!m) continue;
+    const eph = m.ctx.ephemeris;
+    let o: Orbit;
+    if (eph?.state(m.body, jd, stateTmp)) o = osculating(stateTmp, eph.meta.bodies[m.body].gm, orbitTmp);
+    else if (m.elements) o = secularOrbit(m.elements, m.ctx.meta.eclipticToGalactic, m.ctx.meta.range, jd, orbitTmp);
+    else {
+      const f = m.file;
+      p.a = f.a;
+      p.e = f.e;
+      p.P.copy(f.P);
+      p.Q.copy(f.Q);
+      p.m0 = f.m0;
+      p.period = f.period;
+      continue;
+    }
+    p.a = o.a;
+    p.e = o.e;
+    p.P.set(o.P[0], o.P[2], -o.P[1]);
+    p.Q.set(o.Q[0], o.Q[2], -o.Q[1]);
+    p.period = (2 * Math.PI) / o.n;
+    p.m0 = o.M - o.n * (jd - J2000);
+  }
+}
+
+/** Loads DE440's series for a catalogue's Solar System (the secular elements serve until then). */
+export async function loadSolarEphemeris(cat: PlanetCatalogue, baseUrl: string, fetchFn: typeof fetch = fetch): Promise<void> {
+  const meta = cat.solar?.meta.ephemeris;
+  if (!cat.solar || !meta) return;
+  cat.solar.ephemeris = await loadEphemeris(baseUrl, meta, fetchFn);
 }
 
 /** Moves the planet hosts to `dt` years after the epoch (in place: everything keeps the same vectors). */
@@ -195,6 +304,7 @@ export function planetAnomaly(p: Planet, jd: number): number {
 
 /** A planet's (a moon's: around its planet) offset at a date, world frame, ly. */
 export function planetOffset(p: Planet, jd: number, out = new Vector3()): Vector3 {
+  if (p.model && modelOffset(p.model, jd, out)) return out;
   return orbitPoint(p, planetAnomaly(p, jd), out);
 }
 

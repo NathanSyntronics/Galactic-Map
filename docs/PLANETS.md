@@ -19,9 +19,10 @@ reads the built stars and writes `planets.json` next to them.
   confirmed planet): period, semi-major axis, eccentricity, inclination, argument of periastron,
   time of periastron, transit midtime, radius, mass, equilibrium temperature, the host's mass,
   discovery method and year. Cached in `pipeline/cache/exoplanets/planets.csv`.
-* **The Solar System:** Keplerian elements at J2000 relative to the ecliptic (E. M. Standish,
-  *Keplerian Elements for Approximate Positions of the Major Planets*, JPL, table 1), sidereal
-  periods, equatorial radii and masses.
+* **The Solar System:** the positions of the planets and the Moon from JPL's ephemeris DE440 (see
+  *Ephemeris*); Keplerian elements at J2000 relative to the ecliptic (E. M. Standish, *Keplerian
+  Elements for Approximate Positions of the Major Planets*, JPL, table 1) as the mean orbits the
+  cards show, with sidereal periods, equatorial radii and masses.
 
 ### Hosts
 
@@ -71,7 +72,40 @@ M = M0 + 2π (t − J2000) / period.
   * a missing radius: from the mass (Chen & Kipping 2017: R ∝ M^0.279 below 2.04 M⊕, ∝ M^0.589 up to
     132 M⊕, ∝ M^−0.044 above).
 * **The Solar System:** P and Q from i, Ω and ω = ϖ − Ω relative to the ecliptic, turned to the
-  equator (obliquity 23.43928°) and to the galactic frame; M0 = L − ϖ.
+  equator (obliquity 23.43928°) and to the galactic frame; M0 = L − ϖ. These mean orbits are what
+  the cards show; the planets and the Moon are drawn on their orbits of the date (*Ephemeris*).
+
+### Ephemeris (`pipeline/galmap/ephemeris.py`)
+
+The Solar System's planets and the Moon are drawn where JPL's planetary and lunar ephemeris
+**DE440** (Park, Folkner, Williams & Boggs 2021, AJ 161, 105) puts them: JPL's current reference
+for the Solar System, fitted to radar ranging, spacecraft tracking, lunar laser ranging and VLBI.
+NAIF's file `de440s.bsp` (1849–2150, cached in `pipeline/cache/ephemeris/`) is read with `jplephem`,
+and each body is fitted anew as Chebyshev series in the map's heliocentric galactic frame for the
+years 1850 to 2150 (`planets_ephem.bin`, next to `planets.json`): intervals of a fraction of its
+orbit (Mercury 32 days, Uranus and Neptune 512, the Moon 16) with the lowest degree that reproduces
+DE440 to 10 km (the Moon, geocentric, to 1 km) at points between the nodes; the constant terms as
+float64, the others as float32 (km).
+
+* The planets are heliocentric. For Mars to Neptune DE440 gives the centre of mass of the planet
+  and its moons; the planet itself lies beside it, by much less than its radius.
+* The Earth is stored as the Earth–Moon barycentre; the app subtracts the Moon's share
+  (GM_Moon / (GM_Earth + GM_Moon) of the geocentric Moon).
+* **The orbit drawn** is the osculating orbit of the date: from the body's position and velocity,
+  about the Sun's GM and its own (the Moon's about the Earth's and its own). The body lies exactly
+  on its line; the orbit changes slowly (the Moon's within a month), and the line is drawn again
+  once the one of an earlier date would lie half a pixel off the body.
+* **Before 1850 and after 2150**, and until the file is loaded: Standish's secular elements (table
+  2a, with the terms of table 2b for Jupiter to Neptune: 3000 BC to AD 3000, the Earth as the
+  Earth–Moon barycentre); beyond those years the orbits of their ends, the planets going on along
+  them. The Moon outside DE440's years: JPL's mean elements, like the other moons.
+* The card names where the position at the date drawn comes from: *JPL ephemeris DE440*, *JPL
+  approximate orbits (Standish)* or *JPL mean orbital elements*.
+* `planets.json` carries this in `solarSystem`: `elements` (Standish's, per planet: a, e, I, L, ϖ, Ω,
+  their rates per century, then b, c, s, f), `range` (the centuries they are fitted to),
+  `eclipticToGalactic`, and `ephemeris` (the file, its years, the layout of each body's series:
+  interval length, degree, count, offsets, GM). Without NAIF's file the build writes the secular
+  elements alone.
 
 ### File
 
@@ -119,7 +153,9 @@ System's planets have 456 known moons (Earth 1, Mars 2, Jupiter 115, Saturn 292,
 (ssd.jpl.nasa.gov/sats/elem) give a, e, ω, M, i and the node at an epoch, relative to the ecliptic,
 the planet's equator (its IAU pole) or the moon's local Laplace plane (its pole given); the node is
 counted from that plane's ascending node on the ICRF equator. They become P and Q (galactic) and a
-mean anomaly at J2000 like the planets' (no apsidal or nodal precession). Mean radii from JPL's
+mean anomaly at J2000 like the planets' (no apsidal or nodal precession). Mean elements are not
+meant for ephemerides (JPL): the moons' orbits are right in size, shape and tilt, their positions on
+them only approximate (except the Moon's, *Ephemeris*). Mean radii from JPL's
 physical parameters (41 of the moons on the map); the others a few km (flag 1, radius estimated).
 
 In `planets.json` a moon is a row of `planets` with flag 512 and its planet's index as a 17th field
@@ -169,7 +205,8 @@ from A in 2016 (ORB6, Akeson 2021).
 ### Drawing (`src/render/planets.ts`)
 
 * The planet file (0.6 MB) is loaded the first time the visible radius falls below 2 ly, or with
-  the search index.
+  the search index; DE440's series (`planets_ephem.bin`) right after it (the secular elements
+  serve until they are there).
 * Systems whose star lies in the visible sphere and whose largest orbit is at least 2 px on screen
   are drawn (the 16 nearest to the camera): each orbit as an ellipse in the planet's colour, fading
   in from 3 to 14 px, each planet as a shaded disk at its position, fading in from 2 to 8 px.
@@ -178,7 +215,9 @@ from A in 2016 (ORB6, Akeson 2021).
   and back. The first point lies exactly at the planet and the others crowd around it (eccentric
   anomaly E₀ + u − 0.95 sin u for even steps of u: twenty times denser at the planet); the line is
   drawn again around the planet once it would be half a pixel off (close up, every frame while the
-  clock runs fast). The same for the moons.
+  clock runs fast). The same for the moons. The Solar System's planets and the Moon move on orbits
+  of the date (*Ephemeris*): their lines are also drawn again once the line of an earlier date would
+  lie half a pixel off the body.
 * **Symbols:** a planet is drawn with a radius of 1.4 % of the visible radius times its radius in
   Earth radii^0.33 (Jupiter 3.1 %), at least its true size, at most a third of its periapsis.
 * **Colours:** the Solar System's planets their own; the others by kind (rocky below 1.6 R⊕, mini-
@@ -203,7 +242,8 @@ from A in 2016 (ORB6, Akeson 2021).
   A double click centres the view on it.
 * The planet card: name, star, kind, semi-major axis (below 1 AU also in kilometres), eccentricity, period, radius (marked when
   estimated), mass, equilibrium temperature, inclination (when measured), discovery (method,
-  year), what the map chose, the date drawn (it follows the clock); *Centre* (centres the view
+  year), what the map chose, for the Solar System where the position comes from (*Ephemeris*), the
+  date drawn (it follows the clock); *Centre* (centres the view
   on the planet or moon and follows it, like a double tap) and a link to the NASA Exoplanet
   Archive.
 * The star card of a planet host (and of the Sun) has *Planets*: it flies to the star, close

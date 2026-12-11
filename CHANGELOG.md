@@ -2,6 +2,14 @@
 
 Every round of changes that goes live raises the version by 0.01 (README, *Versions*).
 
+## 2.07 (2026-12-11)
+
+* The planets and the Moon are where JPL's ephemeris DE440 puts them (1850 to 2150): JPL's current
+  reference for the Solar System, from radar, spacecraft tracking and lunar laser ranging, instead of
+  fixed mean orbits. Each is drawn on its orbit of the date, exactly through it, and its card says
+  where its position comes from. Before 1850 and after 2150 the planets follow JPL's approximate
+  orbits for 3000 BC to AD 3000, which also change with time.
+
 ## 2.06 (2026-12-11)
 
 * A planet, moon or star the view is centred on stays exactly in the centre while the clock runs,

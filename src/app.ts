@@ -101,7 +101,7 @@ import { InfoPanel, displayName, type FactionMembership, type JumpGap, type Jump
 import { GalaxyCard } from './ui/galaxy-card';
 import { PlanetCard } from './ui/planet-card';
 import { PlanetLayer } from './render/planets';
-import { AU_PER_LY, julianDate, loadPlanets, moveHosts, planetName, type PlanetCatalogue, type PlanetHost } from './data/planets';
+import { AU_PER_LY, julianDate, loadPlanets, loadSolarEphemeris, moveHosts, planetName, type PlanetCatalogue, type PlanetHost } from './data/planets';
 import { GalaxyFlag, galaxyDesignation, galaxyName, galaxyRank, loadGalaxies, type GalaxyCatalogue } from './data/galaxies';
 import { GalaxyLayer, milkyWayOpacity } from './render/galaxies';
 import { Legend, formatValue, type LegendFaction } from './ui/legend';
@@ -1558,6 +1558,8 @@ export class App {
       this.planetLoad = loadPlanets(this.baseUrl).then(
         (cat) => {
           this.planetLayer.setCatalogue(cat);
+          // DE440 for the Solar System (its secular elements serve until it is there, or if it fails)
+          void loadSolarEphemeris(cat, this.baseUrl).catch((err: unknown) => console.warn('DE440 unavailable', err));
           // the stars with a potentially habitable planet: green rims and colours
           setHabitableHosts(cat.hosts.filter((h) => h.habitable).map((h) => h.key));
           this.styleDirty = true;
@@ -1921,7 +1923,7 @@ export class App {
       this.selMarker.show(this.probeLayer.position(this.selectedProbe), this.renderer.getPixelRatio());
       this.probeCard.update(jd, this.clockText(jd));
     }
-    if (this.selectedPlanet !== null) this.planetCard.setDate(this.clockText(jd));
+    if (this.selectedPlanet !== null) this.planetCard.setDate(this.clockText(jd), jd);
     // the clock whenever the stars (which move with it), planets or spacecraft can be seen: not at
     // galaxy scales (planets and spacecraft as large as for their labels; with some hysteresis)
     const drawn = this.planetLayer.drawn;
@@ -1996,7 +1998,8 @@ export class App {
       this.planetCard.show(null, null);
       return;
     }
-    this.planetCard.show(cat, i, this.hostName(cat.hosts[cat.planets[i].host]), this.clockText(this.planetJd()));
+    const jd = this.planetJd();
+    this.planetCard.show(cat, i, this.hostName(cat.hosts[cat.planets[i].host]), this.clockText(jd), jd);
   }
 
   /** A host star's name on the map (its archive name while its node is not loaded). */

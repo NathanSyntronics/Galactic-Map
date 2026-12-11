@@ -334,3 +334,33 @@ second; over the internet, loading the data takes most of the time. A Sun–Bete
   equal to the DR4 one (2.02: 275; 2.01: 406): 53 where the DR3 source has another DR4 source as
   its probable match (the one with its number a second source 60 mas to 2″ away), 39 where it has
   none and the source with its number is 60–250 mas (36) or more (3) away.
+
+## Solar System (December 2026)
+
+* 2.07, DE440 series (`galmap.ephemeris`, local build from NAIF's de440s.bsp, 11 December 2026):
+  Mercury 3,424 intervals of 32 days, degree 14, largest error 7.2 km; Venus 1,712 × 64 d, degree
+  8, 5.3 km; Earth–Moon barycentre 1,712 × 64 d, degree 7, 4.5 km; Mars 856 × 128 d, degree 9,
+  8.2 km; Jupiter 428 × 256 d, degree 10, 9.4 km; Saturn 428 × 256 d, degree 9, 7.2 km; Uranus
+  214 × 512 d, degree 19, 9.4 km; Neptune 214 × 512 d, degree 17, 9.6 km; the Moon (geocentric)
+  6,848 × 16 d, degree 12, 0.86 km. `planets_ephem.bin` 2,532,048 bytes, built in 3.1 s.
+* The app's series (src/data/ephemeris.ts) against the pipeline's evaluation of the same file at
+  24 dates and bodies (1850–2150): at most 1.7e-6 km apart; against DE440 itself at most 4.8 km.
+* Standish's secular elements (table 2a/2b, as the app computes them) against DE440, in the
+  heliocentric distance and the angle seen from the Sun, at 1850-01-01 / 1900 / 2000 / 2050 /
+  2150-01-01: Mercury 1–2 thousand km (3–7″); Venus 7–10 thousand km (13–19″); Earth–Moon
+  barycentre 1–11 thousand km (2–12″); Mars 58–87 thousand km (56–85″); Jupiter 0.27–1.8 million
+  km (64–486″); Saturn 1.0–8.0 million km (45–1153″); Uranus 4.4–9.2 million km (179–615″);
+  Neptune 1.9–3.0 million km (47–130″). Within JPL's stated errors for 3000 BC to AD 3000: the
+  planets jump by this much where the map changes from DE440 to the elements (1850, 2150). The
+  earlier map's fixed J2000 elements (table 1) were off similarly.
+* Browser checks of 2.07 (vite dev server with the local planets.json and series, the rest from
+  the live site, 11 December 2026): Mars, the Earth and the Moon drawn 0.000 km from the series'
+  positions; the card "Position: JPL-Ephemeride DE440"; centred and followed at a month per second
+  0.00 px off the centre (Mars, Earth, Moon); the Moon at most 0.45 px off its drawn orbit over 120
+  frames at a month per second (view 1e-7 ly), the Earth 0.03 px (3e-6 ly); the Moon's osculating
+  orbit drawn 353,319–406,124 km from the Earth (e 0.072 on that date).
+* The moons' JPL mean elements against JPL Horizons (for the moons' ephemerides to come): the
+  positions along the orbits off by up to 180° (Io and Europa a decade from 2000, Saturn's and
+  Uranus' moons already at 2000). One precessing ellipse fitted to Horizons over 1950–2050 leaves
+  median residuals of Io 0.33°, Europa 0.84°, Titan 0.03°, Iapetus 0.16°, Phobos 1.5°, Triton
+  2.4°, Miranda 3.1°, Hyperion 8°, Mimas 30°.

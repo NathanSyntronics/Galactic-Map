@@ -19,6 +19,7 @@ import hashlib
 import json
 import logging
 import math
+import os
 import re
 from datetime import datetime, timezone
 from pathlib import Path
@@ -29,7 +30,7 @@ from scipy.spatial import cKDTree
 
 from .compare import read_stars
 from .coords import A_G, LY_PER_PC, unit_vectors
-from . import moons
+from . import ephemeris, moons
 from .download import CACHE_DIR, tap_sync
 from .sources.exoplanets import SOURCE_INFO, TAP
 
@@ -129,6 +130,68 @@ SOLAR_SYSTEM = [
     ("Uranus", "Uranus", 19.18916464, 0.04725744, 0.77263783, 313.23810451, 170.95427630, 74.01692503, 30688.5, 4.01, 14.5),
     ("Neptune", "Neptun", 30.06992276, 0.00859048, 1.77004347, -55.12002969, 44.96476227, 131.78422574, 60182.0, 3.88, 17.1),
 ]
+
+
+# E. M. Standish, table 2a (3000 BC to AD 3000): a (AU), e, I, L, long. perihelion, long. node (deg) and
+# their rates per Julian century from J2000, relative to the ecliptic and equinox of J2000 (the Earth:
+# the Earth-Moon barycentre); table 2b: the terms b T^2 + c cos(f T) + s sin(f T) (deg; f in deg per
+# century) added to the mean anomaly of the outer planets. The app takes them where DE440 does not
+# reach (before 1850, after 2150) or until DE440's file is loaded.
+SECULAR = {
+    "Mercury": (0.38709843, 0.20563661, 7.00559432, 252.25166724, 77.45771895, 48.33961819,
+                0.00000000, 0.00002123, -0.00590158, 149472.67486623, 0.15940013, -0.12214182),
+    "Venus": (0.72332102, 0.00676399, 3.39777545, 181.97970850, 131.76755713, 76.67261496,
+              -0.00000026, -0.00005107, 0.00043494, 58517.81560260, 0.05679648, -0.27274174),
+    "Earth": (1.00000018, 0.01673163, -0.00054346, 100.46691572, 102.93005885, -5.11260389,
+              -0.00000003, -0.00003661, -0.01337178, 35999.37306329, 0.31795260, -0.24123856),
+    "Mars": (1.52371243, 0.09336511, 1.85181869, -4.56813164, -23.91744784, 49.71320984,
+             0.00000097, 0.00009149, -0.00724757, 19140.29934243, 0.45223625, -0.26852431),
+    "Jupiter": (5.20248019, 0.04853590, 1.29861416, 34.33479152, 14.27495244, 100.29282654,
+                -0.00002864, 0.00018026, -0.00322699, 3034.90371757, 0.18199196, 0.13024619),
+    "Saturn": (9.54149883, 0.05550825, 2.49424102, 50.07571329, 92.86136063, 113.63998702,
+               -0.00003065, -0.00032044, 0.00451969, 1222.11494724, 0.54179478, -0.25015002),
+    "Uranus": (19.18797948, 0.04685740, 0.77298127, 314.20276625, 172.43404441, 73.96250215,
+               -0.00020455, -0.00001550, -0.00180155, 428.49512595, 0.09266985, 0.05739699),
+    "Neptune": (30.06952752, 0.00895439, 1.77005520, 304.22289287, 46.68158724, 131.78635853,
+                0.00006447, 0.00000818, 0.00022400, 218.46515314, 0.01009938, -0.00606302),
+}
+SECULAR_EXTRA = {
+    "Jupiter": (-0.00012452, 0.06064060, -0.35635438, 38.35125000),
+    "Saturn": (0.00025899, -0.13434469, 0.87320147, 38.35125000),
+    "Uranus": (0.00058331, -0.97731848, 0.17689245, 7.67025000),
+    "Neptune": (-0.00041348, 0.68346318, -0.10162547, 7.67025000),
+}
+#: the years Standish's table 2 is fitted to (Julian centuries from J2000): beyond, the app keeps the
+#: orbits of its ends (the planets go on along them)
+SECULAR_RANGE = (-50.0, 10.0)
+
+
+def ecliptic_to_galactic() -> list[list[float]]:
+    """The rotation from the ecliptic and equinox of J2000 to the galactic frame."""
+    eps = OBLIQUITY
+    to_eq = np.array([[1, 0, 0], [0, math.cos(eps), -math.sin(eps)], [0, math.sin(eps), math.cos(eps)]])
+    return [[round(float(v), 12) for v in row] for row in (A_G @ to_eq)]
+
+
+def solar_system(out: Path, refresh: bool = False) -> dict:
+    """planets.json's block for the Solar System's planets and the Moon: Standish's secular elements,
+    the ecliptic's rotation, and DE440's series (ephemeris.build; none if NAIF does not answer: the
+    app then takes the secular elements throughout)."""
+    block = {
+        "elements": {k: list(v) + list(SECULAR_EXTRA.get(k, (0.0, 0.0, 0.0, 0.0))) for k, v in SECULAR.items()},
+        "range": list(SECULAR_RANGE),
+        "eclipticToGalactic": ecliptic_to_galactic(),
+    }
+    try:
+        block["ephemeris"] = ephemeris.build(out, refresh)
+    except Exception as err:  # the map shows the planets without DE440, a little less exactly
+        msg = f"DE440 unavailable ({err}): the planets and the Moon from their secular and mean elements alone"
+        log.warning("planets: %s", msg)
+        if os.environ.get("GITHUB_ACTIONS") == "true":
+            # (an annotation on the run's summary page)
+            text = msg.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+            print(f"::warning title=Planets without DE440::{text}", flush=True)
+    return block
 
 
 def _hash01(s: str) -> float:
@@ -422,7 +485,7 @@ def _r(x: float, digits: int) -> float | None:
     return None if x is None or not np.isfinite(x) else float(round(x, digits))
 
 
-def write(rows: list[dict], stars: pd.DataFrame, out: Path) -> dict:
+def write(rows: list[dict], stars: pd.DataFrame, out: Path, solar: dict | None = None) -> dict:
     hosts: dict[int, dict] = {}
     planets = []
     # the Solar System's planets by name: the parents of the moons
@@ -469,7 +532,7 @@ def write(rows: list[dict], stars: pd.DataFrame, out: Path) -> dict:
         # [node path, index, archive name, position, planets, habitable zone (4 edges, AU) or null]
         "hosts": [[h["path"], h["index"], h["name"], h["pos"], h["planets"], h["hz"], h.get("vel")] for h in sorted(hosts.values(), key=lambda h: h["i"])],
         "planets": planets,
-        "sources": [SOURCE_INFO, {
+        "sources": [SOURCE_INFO] + ([ephemeris.SOURCE_INFO] if solar and "ephemeris" in solar else []) + [{
             "key": "jpl-elements",
             "title": "E. M. Standish, Keplerian Elements for Approximate Positions of the Major Planets (JPL)",
             "url": "https://ssd.jpl.nasa.gov/planets/approx_pos.html",
@@ -479,6 +542,8 @@ def write(rows: list[dict], stars: pd.DataFrame, out: Path) -> dict:
                   "inHabitableZone": sum(1 for p in planets if p[14] & F_HZ),
                   "potentiallyHabitable": sum(1 for p in planets if p[14] & F_HABITABLE)},
     }
+    if solar:
+        meta["solarSystem"] = solar
     out.mkdir(parents=True, exist_ok=True)
     (out / "planets.json").write_text(json.dumps(meta, ensure_ascii=False, separators=(",", ":"), allow_nan=False), "utf-8")
     log.info("planets.json: %d planets around %d stars, %.0f kB", len(planets), len(hosts), (out / "planets.json").stat().st_size / 1e3)
@@ -495,10 +560,12 @@ def build(data: Path, refresh: bool = False) -> dict:
     # the archive must answer: a website build stops rather than publish the Solar System alone
     raw = load(refresh)
     rows = exoplanet_rows(raw, match_hosts(raw, hosts), hosts)
+    solar = None
     if len(sun):
         rows += solar_rows(len(hosts))
         rows += solar_moon_rows(len(hosts), refresh)
-    return write(rows, stars_used, data)
+        solar = solar_system(data, refresh)
+    return write(rows, stars_used, data, solar)
 
 
 def main() -> None:

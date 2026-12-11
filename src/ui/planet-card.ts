@@ -1,4 +1,4 @@
-import { PlanetFlag, planetKind, planetName, type PlanetCatalogue } from '../data/planets';
+import { orbitSource, PlanetFlag, planetKind, planetName, type Planet, type PlanetCatalogue } from '../data/planets';
 import { formatKm, formatNumber, getLang, t, type MessageKey } from '../i18n';
 
 /** The Earth's mean radius (km). */
@@ -42,6 +42,15 @@ function sig(x: number): string {
   return formatNumber(x, digits);
 }
 
+/** Where a Solar System body's position at a date comes from (docs/PLANETS.md, "Ephemeris"). */
+function positionSource(p: Planet, jd: number): string {
+  const src = orbitSource(p, jd);
+  if (src === 'de440') return t('positionDe440');
+  if (src === 'secular') return t('positionSecular');
+  // the moons (the Moon beyond DE440's years): JPL's mean elements
+  return t('positionMeanElements');
+}
+
 /** The card of a selected planet (in the same place as the star card). */
 export class PlanetCard {
   readonly root: HTMLElement;
@@ -50,6 +59,9 @@ export class PlanetCard {
   private hostName = '';
   private dateText = '';
   private dateEl: HTMLElement | null = null;
+  /** The date drawn (JD) and, for a Solar System body, the line naming where its position comes from. */
+  private jd = Number.NaN;
+  private sourceEl: HTMLElement | null = null;
   onClose: () => void = () => {};
   onFlyTo: (i: number) => void = () => {};
 
@@ -63,12 +75,13 @@ export class PlanetCard {
     return this.index;
   }
 
-  /** `hostName`: the star's display name on the map; `date`: the date the positions are drawn for. */
-  show(cat: PlanetCatalogue | null, i: number | null, hostName = '', date = ''): void {
+  /** `hostName`: the star's display name on the map; `date` (`jd`): the date the positions are drawn for. */
+  show(cat: PlanetCatalogue | null, i: number | null, hostName = '', date = '', jd = Number.NaN): void {
     this.cat = cat;
     this.index = cat ? i : null;
     this.hostName = hostName;
     this.dateText = date;
+    this.jd = jd;
     this.render();
   }
 
@@ -76,8 +89,13 @@ export class PlanetCard {
     this.render();
   }
 
-  /** The date the positions are drawn for, as the clock runs (only the line changes). */
-  setDate(date: string): void {
+  /** The date the positions are drawn for, as the clock runs (only its line and the source's change). */
+  setDate(date: string, jd = Number.NaN): void {
+    this.jd = jd;
+    if (this.sourceEl && this.cat && this.index !== null) {
+      const text = positionSource(this.cat.planets[this.index], jd);
+      if (this.sourceEl.textContent !== text) this.sourceEl.textContent = text;
+    }
     if (date === this.dateText) return;
     this.dateText = date;
     if (this.dateEl) this.dateEl.textContent = date ? t('planetDate', { date }) : '';
@@ -118,17 +136,19 @@ export class PlanetCard {
     const dl = el('dl');
     const row = (k: string, v: string) => dl.append(el('dt', '', k), el('dd', '', v));
     // below 1 AU also in kilometres (TRAPPIST-1 b: 0.0115 AU, 1.72 million km); a moon's in km
-    if (parent) row(t('semiMajorAxis'), formatKm(p.a * KM_PER_AU));
-    else row(t('semiMajorAxis'), `${sig(p.a)} ${t('au')}${p.a < 1 ? ` (${formatKm(p.a * KM_PER_AU)})` : ''}`);
-    row(t('eccentricity'), p.flags & PlanetFlag.ECCENTRICITY_ASSUMED ? t('assumedCircular') : sig(p.e));
+    // (the mean orbit of the file: a Solar System body's drawn one is that of the date)
+    const { a, e, period } = p.shown;
+    if (parent) row(t('semiMajorAxis'), formatKm(a * KM_PER_AU));
+    else row(t('semiMajorAxis'), `${sig(a)} ${t('au')}${a < 1 ? ` (${formatKm(a * KM_PER_AU)})` : ''}`);
+    row(t('eccentricity'), p.flags & PlanetFlag.ECCENTRICITY_ASSUMED ? t('assumedCircular') : sig(e));
     // where the orbit lies relative to the star's habitable zone (its narrower limits shown)
     const hz = parent ? null : cat.hosts[p.host].hz;
     if (hz) {
       const where: MessageKey =
-        p.flags & PlanetFlag.HABITABLE_ZONE_CONSERVATIVE ? 'hzInside' : p.flags & PlanetFlag.HABITABLE_ZONE ? 'hzEdge' : p.a < hz[1] ? 'hzInner' : 'hzOuter';
+        p.flags & PlanetFlag.HABITABLE_ZONE_CONSERVATIVE ? 'hzInside' : p.flags & PlanetFlag.HABITABLE_ZONE ? 'hzEdge' : a < hz[1] ? 'hzInner' : 'hzOuter';
       row(t('habitableZone'), `${t(where)} · ${sig(hz[1])}–${sig(hz[2])} ${t('au')}`);
     }
-    row(t('orbitalPeriod'), p.period >= 1000 ? t('yearsN', { n: sig(p.period / 365.25) }) : t('daysN', { n: sig(p.period) }));
+    row(t('orbitalPeriod'), period >= 1000 ? t('yearsN', { n: sig(period / 365.25) }) : t('daysN', { n: sig(period) }));
     if (parent) {
       // a moon's radius in km (the small ones without a measured size: about a few km)
       if (!(p.flags & PlanetFlag.RADIUS_ESTIMATED)) row(t('planetRadius'), `${formatNumber(p.radius * EARTH_RADIUS_KM, p.radius * EARTH_RADIUS_KM < 100 ? 1 : 0)} km`);
@@ -154,6 +174,12 @@ export class PlanetCard {
       const note = el('p', 'hint', t('orbitNote'));
       if (assumed.length) note.textContent += ` ${t('orbitNoteAssumed', { what: assumed.join(', ') })}`;
       this.root.appendChild(note);
+    }
+    // a Solar System body: where its position comes from (at the date drawn)
+    this.sourceEl = solar ? el('p', 'hint card-source', positionSource(p, this.jd)) : null;
+    if (this.sourceEl) {
+      this.sourceEl.setAttribute('aria-live', 'off');
+      this.root.appendChild(this.sourceEl);
     }
     this.dateEl = el('p', 'hint card-date', this.dateText ? t('planetDate', { date: this.dateText }) : '');
     this.dateEl.setAttribute('aria-live', 'off');

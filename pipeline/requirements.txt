@@ -5,3 +5,4 @@ requests>=2.31
 pyarrow>=16
 pytest>=8
 gaiadr3-zeropoint>=0.0.5
+jplephem>=2.21

@@ -19,8 +19,8 @@ def test_every_source_has_a_step(monkeypatch):
 
     monkeypatch.delenv(gaia.RELEASE_ENV, raising=False)
     names = [n for n, _ in prefetch.steps()]
-    assert len(names) == len(set(names)) == 26
+    assert len(names) == len(set(names)) == 27
     assert all(callable(fn) for _, fn in prefetch.steps())
     # (while a build takes Gaia DR3, DR4 is downloaded last, for the switch back)
     monkeypatch.setenv(gaia.RELEASE_ENV, "dr3")
-    assert len(prefetch.steps()) == 27 and "DR4" in prefetch.steps()[-1][0]
+    assert len(prefetch.steps()) == 28 and "DR4" in prefetch.steps()[-1][0]

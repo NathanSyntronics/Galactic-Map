@@ -54,7 +54,8 @@ push, see *Deployment*).
   to Betelgeuse. A route can be flown, star by star.
 * **Planets and moons.** Zoom into a star down to 19,000 km: all confirmed planets with a known
   host distance (6,428 around 4,818 stars; hosts that no star catalogue has, such as the Kepler and
-  TESS stars, come from the NASA Exoplanet Archive) and the eight of the Solar System, on their measured
+  TESS stars, come from the NASA Exoplanet Archive) and the eight of the Solar System (where JPL's
+  ephemeris DE440 puts them), on their measured
   orbits at their positions for today (or running faster), drawn larger than they are, like the
   stars, and the Solar System's 456 known moons (JPL; no exomoon is confirmed yet; the 415 small
   ones of unknown radius only on request, settings *Space*). Close pairs such
@@ -380,7 +381,9 @@ specified in [`docs/ROUTES.md`](docs/ROUTES.md):
 | [SIMBAD](https://simbad.cds.unistra.fr/) (Wenger et al. 2000, CDS Strasbourg) | identifiers, common names, object types and spectral types within 100 pc (the objects with a SIMBAD parallax of 10 mas or more, and those of the map's other stars within 100 pc, by their Gaia numbers) |
 | [Wikidata](https://www.wikidata.org/) (CC0), queried via [QLever](https://qlever.dev/) | English and German Wikipedia article titles, the reference for the most common name |
 | [NASA Exoplanet Archive](https://exoplanetarchive.ipac.caltech.edu/) (Planetary Systems Composite Parameters, DOI 10.26133/NEA13) | number of known planets per host star; the planets' orbits, radii and masses |
-| [JPL approximate planetary elements](https://ssd.jpl.nasa.gov/planets/approx_pos.html) (E. M. Standish) | the orbits of the Solar System's planets |
+| [JPL planetary and lunar ephemeris DE440](https://ssd.jpl.nasa.gov/planets/eph_export.html) (Park et al. 2021, AJ 161, 105) | the positions of the Solar System's planets and the Moon from 1850 to 2150 |
+| [JPL approximate planetary elements](https://ssd.jpl.nasa.gov/planets/approx_pos.html) (E. M. Standish) | the planets' mean orbits (cards), and their positions before 1850 and after 2150 |
+| [JPL planetary satellite mean elements](https://ssd.jpl.nasa.gov/sats/elem/) and physical parameters | the moons' orbits and radii |
 | Kopparapu et al. 2013, ApJ 765, 131 (erratum ApJ 770, 82) | the habitable zones (computed from the stars' temperature and luminosity) |
 | [JPL Horizons](https://ssd.jpl.nasa.gov/horizons/) | the trajectories of Voyager 1 and 2, Pioneer 10 and 11 and New Horizons |
 | [Mamajek's dwarf sequence](https://www.pas.rochester.edu/~emamajek/EEM_dwarf_UBVIJHK_colors_Teff.txt) (Pecaut & Mamajek 2013) | colour → temperature, bolometric corrections |

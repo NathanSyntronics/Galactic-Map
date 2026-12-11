@@ -29,11 +29,13 @@ import {
   EARTH_RADIUS_LY,
   PlanetFlag,
   bodyOffset,
+  orbitPoint,
   orbitSamples,
   orbitStale,
   planetAnomaly,
   planetKind,
   planetOffset,
+  updateSolarOrbits,
   type Planet,
   type PlanetCatalogue,
 } from '../data/planets';
@@ -131,12 +133,48 @@ function smoothstep(a: number, b: number, x: number): number {
   return t * t * (3 - 2 * t);
 }
 
+/** The numbers of an orbit a line is drawn for: a, e, P, Q. */
+const ORBIT_ELEMENTS = 8;
+
+/** Keeps the orbit of body p (a, e, P, Q) as the one line j is drawn for. */
+function keepOrbitElements(el: Float64Array, j: number, p: Planet): void {
+  const o = ORBIT_ELEMENTS * j;
+  el[o] = p.a;
+  el[o + 1] = p.e;
+  el[o + 2] = p.P.x;
+  el[o + 3] = p.P.y;
+  el[o + 4] = p.P.z;
+  el[o + 5] = p.Q.x;
+  el[o + 6] = p.Q.y;
+  el[o + 7] = p.Q.z;
+}
+
+/**
+ * How far (ly) line j, drawn for an earlier orbit, lies from body p at eccentric anomaly E (from the
+ * point of that orbit in the body's direction, about the nearest).
+ */
+function drawnOrbitOff(el: Float64Array, j: number, p: Planet, E: number, tmp: Vector3): number {
+  const r = orbitPoint(p, E, tmp);
+  const o = ORBIT_ELEMENTS * j;
+  const a = el[o] / AU_PER_LY;
+  const e = el[o + 1];
+  const b = a * Math.sqrt(1 - e * e);
+  // the body in the plane of the line (x towards its periapsis) and off it
+  const x = el[o + 2] * r.x + el[o + 3] * r.y + el[o + 4] * r.z;
+  const y = el[o + 5] * r.x + el[o + 6] * r.y + el[o + 7] * r.z;
+  const z2 = Math.max(r.lengthSq() - x * x - y * y, 0);
+  const E0 = Math.atan2(y / b, x / a + e);
+  return Math.sqrt((x - a * (Math.cos(E0) - e)) ** 2 + (y - b * Math.sin(E0)) ** 2 + z2);
+}
+
 /** A planet's moons: their orbits and symbols in a group at the planet. */
 interface MoonView {
   group: Group;
   orbits: LineLoop<BufferGeometry, LineBasicMaterial>[];
   /** The eccentric anomaly each orbit is drawn around (see orbitSamples). */
   orbitE: Float64Array;
+  /** The orbit each line was drawn for (see keepOnOrbit). */
+  orbitEl: Float64Array;
   sprites: Sprite[];
   /** Their indices in the catalogue. */
   ids: number[];
@@ -147,6 +185,8 @@ interface SystemView {
   orbits: LineLoop<BufferGeometry, LineBasicMaterial>[];
   /** The eccentric anomaly each orbit is drawn around (see orbitSamples). */
   orbitE: Float64Array;
+  /** The orbit each line was drawn for (see keepOnOrbit). */
+  orbitEl: Float64Array;
   sprites: Sprite[];
   /** The habitable zone: the wider and the narrower band (none when the star's values are unknown). */
   zones: Mesh<RingGeometry, MeshBasicMaterial>[];
@@ -252,6 +292,8 @@ export class PlanetLayer {
     const cat = this.cat;
     this.group.visible = show && !!cat;
     if (!cat || !show) return;
+    // the Solar System's orbits of the date (DE440, else the secular elements)
+    updateSolarOrbits(cat, jd);
     const css = scale / pixelRatio;
     const active: { h: number; camD: number; fade: number }[] = [];
     for (let h = 0; h < cat.hosts.length; h++) {
@@ -297,7 +339,7 @@ export class PlanetLayer {
         const line = view.orbits[j];
         line.material.opacity = 0.45 * orbitAlpha;
         line.visible = orbitAlpha > 0.01;
-        if (line.visible) this.keepOnOrbit(line, view.orbitE, j, p, jd, this.tmpPlanet.distanceTo(camera.position) / css);
+        if (line.visible) this.keepOnOrbit(line, view.orbitE, view.orbitEl, j, p, jd, this.tmpPlanet.distanceTo(camera.position) / css);
         const sprite = view.sprites[j];
         sprite.position.copy(tmp);
         // the symbol keeps its share of the view until the true size is larger (like the stars);
@@ -370,7 +412,7 @@ export class PlanetLayer {
       if (!placed) planetOffset(m, jd, this.tmpMoon);
       if (line.visible) {
         const d = this.tmpVec.copy(this.tmpMoon).add(planetPos).distanceTo(camera.position);
-        this.keepOnOrbit(line, view.orbitE, j, m, jd, d / css);
+        this.keepOnOrbit(line, view.orbitE, view.orbitEl, j, m, jd, d / css);
       }
       if (!sprite.visible) return;
       sprite.position.copy(this.tmpMoon);
@@ -387,10 +429,15 @@ export class PlanetLayer {
    * Draws orbit j of a view again around the body's place (see orbitSamples) once it would lie off
    * its line by about half a pixel (`pixel`: ly per CSS pixel at the body).
    */
-  private keepOnOrbit(line: LineLoop<BufferGeometry, LineBasicMaterial>, orbitE: Float64Array, j: number, p: Planet, jd: number, pixel: number): void {
+  private keepOnOrbit(
+    line: LineLoop<BufferGeometry, LineBasicMaterial>, orbitE: Float64Array, orbitEl: Float64Array, j: number, p: Planet, jd: number, pixel: number,
+  ): void {
     const E = planetAnomaly(p, jd);
-    if (!orbitStale(p, orbitE[j], E, ORBIT_POINTS, pixel)) return;
+    // (a Solar System body's orbit changes with the date: again also once the line drawn for an
+    // earlier one would lie half a pixel off the body)
+    if (!orbitStale(p, orbitE[j], E, ORBIT_POINTS, pixel) && !(p.model && drawnOrbitOff(orbitEl, j, p, E, this.tmpVec) > 0.5 * pixel)) return;
     orbitE[j] = E;
+    keepOrbitElements(orbitEl, j, p);
     const attr = line.geometry.getAttribute('position') as BufferAttribute;
     orbitSamples(p, E, attr.array as Float32Array, this.tmpVec);
     attr.needsUpdate = true;
@@ -409,6 +456,8 @@ export class PlanetLayer {
     const tex = this.symbolTexture();
     const v = new Vector3();
     const orbitE = new Float64Array(host.planets.length);
+    const orbitEl = new Float64Array(ORBIT_ELEMENTS * host.planets.length);
+    host.planets.forEach((k, j) => keepOrbitElements(orbitEl, j, cat.planets[k]));
     for (const k of host.planets) {
       const p = cat.planets[k];
       const pts = orbitSamples(p, 0, new Float32Array(3 * ORBIT_POINTS), v);
@@ -468,7 +517,7 @@ export class PlanetLayer {
       }
     }
     this.group.add(group);
-    const view = { group, orbits, orbitE, sprites, zones, edges, moons, lastUsed: this.frame };
+    const view = { group, orbits, orbitE, orbitEl, sprites, zones, edges, moons, lastUsed: this.frame };
     this.systems.set(h, view);
     return view;
   }
@@ -498,7 +547,9 @@ export class PlanetLayer {
       orbits.push(line);
       sprites.push(sprite);
     }
-    return { group, orbits, orbitE: new Float64Array(ids.length), sprites, ids };
+    const orbitEl = new Float64Array(ORBIT_ELEMENTS * ids.length);
+    ids.forEach((k, j) => keepOrbitElements(orbitEl, j, cat.planets[k]));
+    return { group, orbits, orbitE: new Float64Array(ids.length), orbitEl, sprites, ids };
   }
 
   private dispose(view: SystemView): void {
